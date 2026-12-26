@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CircleCheck, X } from 'lucide-react'
+import { CircleCheck, TriangleAlert, X } from 'lucide-react'
 
-type Notice = { id: number; message: string; kind: string }
+type Notice = { id: number; message: string; kind: string; warning: boolean }
 export function useNotices() {
   const [notes, set] = useState<Notice[]>([])
   const next = useRef(0)
-  const tell = useCallback((message: string, kind = 'project') => {
-    const item = { message, kind, id: next.current++ }
+  const tell = useCallback((message: string, kind = 'project', warning = false) => {
+    const item = { message, kind, warning, id: next.current++ }
     set((old) => [...old.filter((x) => x.kind !== kind), item].slice(-3))
   }, [])
   const dismiss = useCallback((id: number) => set((old) => old.filter((x) => x.id !== id)), [])
@@ -29,13 +29,13 @@ export function Toast({ note, dismiss }: { note: Notice; dismiss: (id: number) =
   }, [hover, focus, hidden, dismiss, note])
   return (
     <div
-      className="toast"
+      className={note.warning ? 'toast caution' : 'toast'}
       onPointerEnter={() => point(true)}
       onPointerLeave={() => point(false)}
       onFocus={() => tab(true)}
       onBlur={() => tab(false)}
     >
-      <CircleCheck />
+      {note.warning ? <TriangleAlert /> : <CircleCheck />}
       {note.message}
       <button aria-label="关闭提示" className="quiet" onClick={() => dismiss(note.id)}>
         <X />

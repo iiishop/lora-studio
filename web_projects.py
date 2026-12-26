@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 import binding
 import studio_core as core
 import web_crops as crops
+from web_label_jobs import label_routes
 from workbench import MossAdapter
 
 Text = Annotated[
@@ -659,4 +660,5 @@ def project_routes(root, models, tasks):
         )
         return crops.response(image)
 
+    router.include_router(label_routes(catalog, read, view, index_rows, profiles, commit))
     return router

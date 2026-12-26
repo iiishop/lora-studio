@@ -10,6 +10,8 @@ from time import monotonic
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -90,6 +92,13 @@ def create_app(
             ):
                 return JSONResponse({"detail": "json_required"}, status_code=415)
         return await call_next(request)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, exc):
+        if "/labels" not in request.url.path:
+            return await request_validation_exception_handler(request, exc)
+        # Never echo malformed credential forms.
+        return JSONResponse({"detail": "invalid_input"}, status_code=422)
 
     async def storage_error(request, exc):
         return JSONResponse({"detail": "project_unavailable"}, status_code=503)

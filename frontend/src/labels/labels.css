@@ -1,0 +1,372 @@
+main.labels-main {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.labels-head,
+.label-alert,
+#label-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.labels-head,
+.label-alert {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.labels-head h1,
+#label-actions > span:first-child {
+  margin-right: auto;
+}
+.labels-head button {
+  max-width: 45%;
+}
+.labels-head details[open] {
+  width: 100%;
+  max-height: 24vh;
+  overflow: auto;
+}
+#label-actions {
+  flex: 1;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#label-actions .meter {
+  margin-right: auto;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-color: #496686;
+  color: var(--blue);
+}
+.meter > i {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform-origin: left;
+  background: linear-gradient(90deg, #1c364f, #305579);
+  transition: transform var(--swap) var(--out);
+}
+.labels-grid {
+  display: grid;
+  grid-template-columns: clamp(11rem, 16vw, 15rem) minmax(0, 1fr) clamp(18rem, 24vw, 25rem);
+  min-height: 0;
+  flex: 1;
+}
+.labels-grid > div {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 18px;
+  overscroll-behavior: contain;
+}
+.labels-grid .label-list,
+.label-side {
+  background: var(--work);
+}
+.labels-grid .label-list {
+  padding: 16px 8px;
+  border-right: 1px solid var(--line);
+}
+.label-list h3 {
+  margin: 0 8px 14px;
+  font-size: 0.82rem;
+  color: var(--dim);
+}
+.label-list button {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  gap: 4px;
+  padding: 10px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  margin: 4px 0;
+}
+.label-list img {
+  width: 100%;
+  height: 6rem;
+  object-fit: contain;
+  background: var(--bg);
+  border-radius: 4px;
+}
+.labels-grid button[aria-pressed='true'] {
+  background: #22374e;
+  border-color: #5177a1;
+  color: var(--blue);
+}
+.label-side {
+  border-left: 1px solid var(--line);
+}
+.label-side b,
+.label-center > .row > svg,
+.chip .quiet {
+  color: var(--blue);
+}
+.label-center section,
+.label-side section {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 18px;
+}
+.label-center h2,
+.label-side h2 {
+  font-size: 1rem;
+}
+.labels-main p,
+.labels-main label:not(.row),
+.labels-grid .row:not(:empty),
+.label-side button.primary {
+  margin-block: 10px;
+}
+.labels-main label:not(.row) {
+  display: block;
+}
+.labels-main textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid #64738a;
+  background: #0e1116;
+  border-radius: 7px;
+  font: inherit;
+  line-height: 1.6;
+  color: inherit;
+}
+.labels-main textarea:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px #9cc9ff12;
+}
+.labels-main pre,
+#label-actions pre {
+  font:
+    0.84rem/1.72 Consolas,
+    monospace;
+  white-space: pre-wrap;
+  user-select: text;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.labels-main dialog:has(.transcript) {
+  width: min(760px, 100% - 32px);
+}
+.labels-main dialog:has(.connection) {
+  width: min(600px, 100% - 32px);
+}
+.connection fieldset {
+  padding: 0;
+  border: 0;
+}
+.connection .row {
+  justify-content: space-between;
+}
+.connection .pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.labels-grid .previews button {
+  padding: 2px;
+}
+.ref img,
+.previews img {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  background: var(--bg);
+  border-radius: 4px;
+}
+.sample {
+  max-width: 100%;
+  height: 140px;
+  object-fit: contain;
+}
+.ref,
+.candidate {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ref input[type='checkbox'] {
+  flex: none;
+}
+.candidate small,
+.editing h2,
+.ref b {
+  margin-right: auto;
+}
+.chip {
+  display: flex;
+  align-items: center;
+  background: #203144;
+  border: 1px solid #3d5977;
+  border-radius: 16px;
+}
+.chip .quiet {
+  min-height: 30px;
+  padding: 3px 7px;
+}
+.chip svg {
+  width: 14px;
+}
+.disputed,
+.disputed .quiet {
+  color: var(--gold);
+}
+.disputed {
+  border: 1px solid #966f40;
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: #392e21;
+}
+.chip.disputed {
+  padding: 0;
+}
+.editing {
+  display: flex;
+  flex-direction: column;
+}
+.editing > * {
+  flex: none;
+}
+.editing .proof {
+  flex: 1 0 9rem;
+  min-height: 9rem;
+  height: 0;
+  width: 100%;
+  object-fit: contain;
+  background: #090c10;
+  border-radius: 8px;
+}
+.editing .row:first-child {
+  margin-top: 0;
+}
+.editing textarea {
+  min-height: 7rem;
+  margin: 0 0 8px;
+}
+.editing .row:last-child {
+  margin-bottom: 0;
+}
+@media (max-width: 59.99rem), (max-height: 29.99rem) {
+  main.labels-main,
+  .labels-grid,
+  .editing {
+    display: block;
+  }
+  .labels-grid .label-list {
+    max-height: 15rem;
+  }
+  .editing .proof {
+    height: 40vh;
+  }
+  .labels-head button {
+    max-width: 100%;
+  }
+  #label-actions {
+    max-height: 26vh;
+    overflow: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meter > i {
+    transition: none;
+  }
+}
+.labels-grid .row input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+}
+.labels-grid .label-side label.row {
+  flex-wrap: nowrap;
+}
+.labels-grid .label-side section {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-block: 12px;
+}
+.labels-grid .label-side section button.primary {
+  width: 100%;
+}
+.labels-grid .filter-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.filter-list > select,
+.filter-list > h3 {
+  flex: none;
+}
+.filter-list .samples {
+  overflow: auto;
+  margin-top: 8px;
+  scrollbar-gutter: stable;
+}
+.labels-main .label-side h3 {
+  font-size: 0.875rem;
+}
+.label-side pre {
+  margin: 4px 0;
+}
+@media (max-width: 59.99rem), (max-height: 29.99rem) {
+  .labels-grid .filter-list {
+    max-height: 24rem;
+  }
+}
+
+/* Leave authorization and its action together when the form or prompt scrolls. */
+.labels-main dialog[open]:has(> .dispatch) {
+  display: flex;
+  width: min(100% - 24px, max(600px, 34rem));
+  max-height: calc(100dvh - 24px);
+}
+.labels-main dialog:has(> .dispatch) > .body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.labels-main .dispatch {
+  gap: 8px;
+  justify-content: flex-end;
+}
+.dispatch-info {
+  flex: 0 0 100%;
+  line-height: 1.45;
+}
+.labels-main .dispatch-info p {
+  margin: 0;
+}
+.dispatch-info [role='status'] {
+  color: var(--blue);
+}
+.dispatch-info + button {
+  margin-right: auto;
+}
+.labels-main .connection fieldset {
+  gap: 10px;
+}
+.labels-main .connection label:not(.row) {
+  margin-block: 2px;
+}
+@media (max-height: 30rem) {
+  .labels-main dialog:has(> .dispatch) > :is(header, footer, .body) {
+    padding: 6px 14px;
+  }
+  .labels-main dialog:has(> .dispatch) > header {
+    min-height: 0;
+  }
+  .labels-main .dispatch {
+    gap: 6px;
+  }
+}
+.toast.caution {
+  background: #392e21;
+  border-color: #966f40;
+  color: var(--gold);
+}
