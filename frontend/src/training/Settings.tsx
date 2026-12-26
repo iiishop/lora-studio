@@ -154,6 +154,8 @@ export function Settings({
   }
   const report = t.report
   const order = { error: 0, warning: 1, skipped: 2, ok: 3 }
+  const skipped = report?.checks.filter((c) => c.level === 'skipped') ?? []
+  const passed = report?.checks.filter((c) => c.level === 'ok' && c.key !== 'output') ?? []
   const labels = { error: '无法启动', warning: '请核对', skipped: '演练未检查', ok: '已通过' }
   return (
     <div className="train-columns">
@@ -282,15 +284,16 @@ export function Settings({
                   ? '预计生成 ' + report.sample_count + ' 张样张'
                   : '本次不生成样张'}
               </p>
-              <code>{report.output_dir}</code>
-              {[...report.checks]
+
+              {report.checks
+                .filter((c) => c.level === 'warning' || c.level === 'error')
                 .sort((a, b) => order[a.level] - order[b.level])
                 .map((c, i) => {
                   const n = /conflict|term/.test(c.key)
                     ? 3
                     : /caption|label/.test(c.key)
                       ? 4
-                      : /crop/.test(c.key)
+                      : /crop|items/.test(c.key)
                         ? 2
                         : /source|empty|sample|data/.test(c.key)
                           ? 1
@@ -299,11 +302,11 @@ export function Settings({
                     <div className="check-row" key={c.key + i}>
                       <b
                         role={c.level === 'error' ? 'alert' : undefined}
-                        className={c.level === 'ok' ? 'ok' : c.level === 'warning' ? 'warn' : ''}
+                        className={c.level === 'warning' ? 'warn' : ''}
                       >
                         {labels[c.level]}
-                      </b>
-                      　{c.message}
+                      </b>{' '}
+                      {c.message}
                       {n != null && c.level === 'error' && (
                         <button className="quiet" onClick={() => go(n)}>
                           去修正
@@ -312,16 +315,39 @@ export function Settings({
                     </div>
                   )
                 })}
-              {report.checks.some((c) => c.level === 'warning') && (
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    checked={t.ack}
-                    onChange={(e) => t.agree(e.target.checked)}
-                  />
-                  已了解风险，继续
-                </label>
+              {!!skipped.length && (
+                <div className="check-row">
+                  <b>演练未检查</b>
+                  <p>{skipped.map((c) => c.message.replace(/^演练未检查/, '')).join('、')}</p>
+                </div>
               )}
+              {report.output_dir && (
+                <div className="check-row">
+                  <b>输出位置</b>
+                  <div>
+                    <code>{report.output_dir}</code>
+                  </div>
+                </div>
+              )}
+              {!!passed.length && (
+                <details>
+                  <summary className="ok">已通过 {passed.length} 项</summary>
+                  {passed.map((c, i) => (
+                    <p key={c.key + i}>{c.message}</p>
+                  ))}
+                </details>
+              )}
+              {report.checks.some((c) => c.level === 'warning') &&
+                !report.checks.some((c) => c.level === 'error') && (
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={t.ack}
+                      onChange={(e) => t.agree(e.target.checked)}
+                    />
+                    已了解风险，继续
+                  </label>
+                )}
             </>
           )}
         </div>

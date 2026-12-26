@@ -80,7 +80,8 @@ export const states = {
   unverified: '产物待核对',
 }
 export const date = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
-export const version = (run: Run) => run.run_id
+export const version = (run: Run) =>
+  /^[a-f0-9]{32}$/.test(run.run_id) ? run.run_id.slice(0, 10) : run.run_id
 export const point = (run: Run) =>
   run.checkpoints.filter((c) => c.resumable).sort((a, b) => b.step - a.step)[0]
 

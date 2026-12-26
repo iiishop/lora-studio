@@ -295,3 +295,18 @@ body[data-keyboard='true'] .sample-view img {
     flex: 1 1 100%;
   }
 }
+.train-field label:has([type='checkbox']) {
+  display: flex;
+  align-items: center;
+  min-height: 2rem;
+}
+.checks .train-card .row:first-child {
+  justify-content: flex-start;
+}
+.train-card .check-row b {
+  margin-right: 6px;
+}
+.train-field input,
+.train-field select {
+  scroll-margin-block: 6rem;
+}
