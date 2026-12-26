@@ -1,3 +1,4 @@
+import { movePanel } from './Motion'
 import { useId, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { FolderOpen, X } from 'lucide-react'
 declare global {
@@ -17,6 +18,7 @@ export function Dialog({
   close,
   children,
   busy = false,
+  origin,
   drawer = false,
   focusTitle = false,
 }: {
@@ -24,6 +26,7 @@ export function Dialog({
   close: () => void
   children: ReactNode
   busy?: boolean
+  origin?: DOMRect
   drawer?: boolean
   focusTitle?: boolean
 }) {
@@ -32,13 +35,17 @@ export function Dialog({
     const el = ref.current!
     el.showModal()
     el.querySelector<HTMLElement>('[data-first]')?.focus()
-    return () => el.close()
+    const stop = origin && movePanel(el, origin)
+    return () => {
+      stop?.()
+      el.close()
+    }
   }, [])
   return (
     <dialog
       ref={ref}
       aria-label={title}
-      className={drawer ? 'drawer' : ''}
+      className={drawer ? (origin ? 'drawer from-trigger' : 'drawer') : ''}
       onCancel={(e) => {
         e.preventDefault()
         if (!busy) close()

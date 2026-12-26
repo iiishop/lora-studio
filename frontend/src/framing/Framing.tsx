@@ -1,3 +1,4 @@
+import { usePanelChange } from '../Motion'
 import {
   useMemo,
   useEffect,
@@ -63,6 +64,7 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
   const [form, open] = useState<'new' | 'edit'>(),
     [legacy, ask] = useState<Selection>()
   const [, update] = useReducer((n) => n + 1, 0)
+  const measure = usePanelChange(compact)
   const restoreFocus = useRef(false)
   const focus = useRef<((r: Selection, smooth?: boolean) => void) | null>(null),
     rail = useRef<HTMLDivElement>(null)
@@ -350,8 +352,12 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
             aria-label="素材轨折叠"
             title="素材轨折叠"
             onClick={() => {
-              if (matchMedia('(max-width:73.99rem)').matches) expand(!expanded)
-              else collapse(!compact)
+              if (rail.current && getComputedStyle(rail.current).getPropertyValue('--overlay'))
+                expand(!expanded)
+              else {
+                if (rail.current) measure(rail.current)
+                collapse(!compact)
+              }
             }}
           >
             <PanelLeft />
@@ -379,14 +385,14 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
           </label>
         </div>
         {!ids.length && <button onClick={() => go(sid, '')}>清除筛选</button>}
-        {railRows}
+        <div>{railRows}</div>
       </div>
       {s ? (
         <Canvas
           key={sid + s.frame.source_version}
+          filename={items[0]?.filename ?? ''}
           caption={
-            items[0]?.filename +
-            ' · 第 ' +
+            '第 ' +
             (ids.indexOf(sid) + 1) +
             ' / ' +
             ids.length +

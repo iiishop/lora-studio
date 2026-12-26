@@ -113,6 +113,7 @@ function Workspace({
   const [open, toggle] = useState(false)
   const [retryBatch, offer] = useState<{ plan: Revision; skips: number; version: string }>()
   const [revision, record] = useState<Revision>()
+  const [messageSaved, saved] = useState('')
   const [receipt, report] = useState('')
   const [latest, compare] = useState<State>()
   const [selected, select] = useState(
@@ -314,6 +315,7 @@ function Workspace({
     fail('')
   }
   function edit(text: string) {
+    saved('')
     offer(undefined)
     report('')
     const { crop_id, crop_version } = row
@@ -333,6 +335,16 @@ function Workspace({
     }
     report('')
     offer(undefined)
+    const message = current
+      ? '已保存 ' +
+        names.group(row.group) +
+        ' · 框 ' +
+        names.frame(row) +
+        ' · ' +
+        Object.keys(current.texts).join('、') +
+        '档'
+      : '已保存项目设置'
+    saved('')
     const failure = await run('保存中…', async () => {
       const result = await request<State>(path + '/save', {
         version,
@@ -350,23 +362,16 @@ function Workspace({
           before[row.crop_id + '/' + row.crop_version + '/' + k] = row.texts[k] ?? ''
         remember(before)
       }
+      if (review) saved(message)
+      else tell('已保存')
       if (next) {
         const target = result.rows.find(
           (x) => x.crop_id === next.crop_id && x.crop_version === next.crop_version,
         )
         if (target) {
           choose(target.group, target.crop_id)
-          tell(
-            '已保存 · ' +
-              names.group(target.group) +
-              ' · ' +
-              names.name(target) +
-              ' · ' +
-              slot +
-              '档',
-          )
-        } else tell('已保存，下一项已变化，请核对列表')
-      } else tell('已保存')
+        } else saved(message + '，下一项已变化，请核对列表')
+      }
     })
     return !failure
   }
@@ -618,6 +623,7 @@ function Workspace({
         >
           {review ? (
             <Review
+              messageSaved={messageSaved}
               {...{ ready, revision, batch, open, toggle }}
               settingsDirty={!!settingsDraft}
               focusEditor={!!view.reviewVersion}

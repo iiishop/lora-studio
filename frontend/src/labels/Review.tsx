@@ -22,6 +22,7 @@ import {
 } from './model'
 
 type Props = {
+  messageSaved: string
   focusEditor: boolean
   state: State
   row: Row
@@ -52,6 +53,7 @@ type Props = {
   frame: () => void
 }
 export function Review({
+  messageSaved,
   focusEditor,
   state,
   row,
@@ -117,8 +119,10 @@ export function Review({
   )
   useLayoutEffect(() => {
     check([])
-    replace(false)
   }, [project.version, slot])
+  useLayoutEffect(() => {
+    replace(false)
+  }, [project.version, slot, row.crop_id, row.crop_version, row.group, group, filter])
   const targets = filtered.filter((r) => !checked.length || checked.includes(r.crop_id))
   const range =
     (group ? names.group(group) : filter === '全部' ? '全项目' : '全部组') +
@@ -159,7 +163,8 @@ export function Review({
       (!returnTo.success || drafts[row.crop_id] ? caret.current.get(fieldKey) : undefined) ??
       field.value.length
     field.setSelectionRange(pos, pos)
-    field.scrollIntoView?.({ block: 'nearest' })
+    if (pos === field.value.length) field.scrollTop = field.scrollHeight
+    field.parentElement?.scrollIntoView?.({ block: 'center' })
   }, [returnTo])
   const texts = { ...row.texts, ...drafts[row.crop_id]?.texts }
   const generating = (s: Slot) =>
@@ -320,59 +325,64 @@ export function Review({
             撤销
           </button>
         </div>
-        <textarea
-          ref={editor}
-          onSelect={(e) => caret.current.set(fieldKey, e.currentTarget.selectionStart)}
-          rows={4}
-          aria-label={slot + '档正文'}
-          value={texts[slot] ?? ''}
-          readOnly={generating(slot)}
-          placeholder="只填写正文，训练时自动添加触发词"
-          onChange={(e) => {
-            caret.current.set(fieldKey, e.target.selectionStart)
-            edit(e.target.value)
-          }}
-          onKeyDown={(e) => {
-            if (
-              (e.ctrlKey || e.metaKey) &&
-              !e.altKey &&
-              e.key === 'Enter' &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault()
-              if (!e.repeat) void advance()
-            }
-          }}
-        />
-        {preview && required(settings).some((k) => preview.errors[k]) && (
-          <small className="warn">
-            {required(settings)
-              .filter((k) => preview.errors[k])
-              .map((k) => k + '档 · ' + reason(preview.errors[k]))
-              .join('　')}
+        <div className="review-entry">
+          <small className="save-receipt" role="status">
+            {messageSaved}
           </small>
-        )}
-        {row.review.length > 0 && (
-          <p className="warn">
-            请对照画面复核 ·{' '}
-            {row.review.map((t) => (t === 'stale_crop' ? reason(t) : t)).join('、')}
-          </p>
-        )}
-        <div className="row">
-          {settingsDirty && <small className="warn">将一并保存项目设置</small>}
-          <button
-            disabled={(!drafts[row.crop_id] && !settingsDirty) || locked}
-            onClick={() => save()}
-          >
-            保存当前 · {mod}+S
-          </button>
-          <button
-            className={ready ? '' : 'primary'}
-            disabled={locked || generating(slot)}
-            onClick={advance}
-          >
-            {next ? '保存并下一项' : '保存并完成'}
-          </button>
+          <textarea
+            ref={editor}
+            onSelect={(e) => caret.current.set(fieldKey, e.currentTarget.selectionStart)}
+            rows={4}
+            aria-label={slot + '档正文'}
+            value={texts[slot] ?? ''}
+            readOnly={generating(slot)}
+            placeholder="只填写正文，训练时自动添加触发词"
+            onChange={(e) => {
+              caret.current.set(fieldKey, e.target.selectionStart)
+              edit(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              if (
+                (e.ctrlKey || e.metaKey) &&
+                !e.altKey &&
+                e.key === 'Enter' &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault()
+                if (!e.repeat) void advance()
+              }
+            }}
+          />
+          {preview && required(settings).some((k) => preview.errors[k]) && (
+            <small className="warn">
+              {required(settings)
+                .filter((k) => preview.errors[k])
+                .map((k) => k + '档 · ' + reason(preview.errors[k]))
+                .join('　')}
+            </small>
+          )}
+          {row.review.length > 0 && (
+            <p className="warn">
+              请对照画面复核 ·{' '}
+              {row.review.map((t) => (t === 'stale_crop' ? reason(t) : t)).join('、')}
+            </p>
+          )}
+          <div className="row">
+            {settingsDirty && <small className="warn">将一并保存项目设置</small>}
+            <button
+              disabled={(!drafts[row.crop_id] && !settingsDirty) || locked}
+              onClick={() => save()}
+            >
+              保存当前 · {mod}+S
+            </button>
+            <button
+              className={ready ? '' : 'primary'}
+              disabled={locked || generating(slot)}
+              onClick={advance}
+            >
+              {next ? '保存并下一项' : '保存并完成'}
+            </button>
+          </div>
         </div>
       </div>
       <div className="label-side">

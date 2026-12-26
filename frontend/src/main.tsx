@@ -10,7 +10,8 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 )
 
-document.addEventListener(
+// Mark keyboard input before the shortcut handler stops propagation at window.
+window.addEventListener(
   'keydown',
   () => {
     document.body.dataset.keyboard = 'true'

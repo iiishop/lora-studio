@@ -1,7 +1,7 @@
 import { ModelCards } from './ModelCards'
 import { Advisor } from './health/Hardware'
 import { useRef, useState, useLayoutEffect } from 'react'
-import { useIndicator } from './Motion'
+import { useIndicator, usePanelChange } from './Motion'
 import { Check, ArrowRight } from 'lucide-react'
 import { Dialog, Directory, Defaults } from './common'
 import { variant, absolute, invalidWord, wordHelp, type Info, type Registry } from './projects'
@@ -98,7 +98,9 @@ export function Wizard({
       previous.current = null
     }
   }, [confirm])
+  const measure = usePanelChange(second)
   function move(next: boolean) {
+    measure(body.current!.closest('dialog')!)
     scroll.current[Number(second)] = scroller().scrollTop
     page(next)
     invalid('')

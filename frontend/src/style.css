@@ -1224,3 +1224,10 @@ dialog header, .recovery-strip {background:var(--raised)}
 @media (max-height:36rem) {
   .labels-grid .filter-list {overflow:auto}
 }
+dialog:has(.steps), dialog.from-trigger, .sources,
+dialog:has(.steps) > *, dialog.from-trigger > *, .sources > * {
+  transform-origin: 0 0;
+}
+body:not([data-keyboard]) dialog.drawer.from-trigger[open] {
+  transition: none;
+}

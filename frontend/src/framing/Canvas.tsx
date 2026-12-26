@@ -30,6 +30,7 @@ const edges = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']
 export function Canvas({
   s,
   url,
+  filename,
   caption,
   memory,
   add,
@@ -48,6 +49,7 @@ export function Canvas({
   setRatio,
 }: {
   s: Session
+  filename: string
   caption: string
   url: string
   memory: Memory
@@ -142,6 +144,10 @@ export function Canvas({
       { k, x: v.w / 2 - (rect.x + rect.w / 2) * k, y: v.h / 2 - (rect.y + rect.h / 2) * k },
       smooth,
     )
+  }
+  function fitView(smooth = false) {
+    center(undefined, smooth)
+    el.current?.scrollIntoView?.({ block: 'nearest' })
   }
   function magnify(f: number) {
     const v = viewport.current
@@ -317,7 +323,7 @@ export function Canvas({
           '新建选区 N',
           <>
             <Scan />
-            新建
+            <span>新建</span>
           </>,
           () => choose('new'),
           tool === 'new',
@@ -341,9 +347,9 @@ export function Canvas({
           '适应窗口 F',
           <>
             <Maximize />
-            适应
+            <span>适应</span>
           </>,
-          () => center(undefined, true),
+          () => fitView(true),
         )}
         {button('原始大小 1', '1:1', () => magnify(1))}
         {button('撤销 Ctrl+Z', <Undo2 />, () => s.undo(), undefined, !s.past.length)}
@@ -396,7 +402,7 @@ export function Canvas({
           const step = e.shiftKey ? 10 : 1
           if (key === ' ') hold(true)
           else if (key === 'n') choose('new')
-          else if (key === 'f' || key === '0') center()
+          else if (key === 'f' || key === '0') fitView()
           else if (key === '1') magnify(1)
           else if (key === '+' || key === '=') magnify(cam.k * 1.1)
           else if (key === '-') magnify(cam.k / 1.1)
@@ -488,9 +494,10 @@ export function Canvas({
         )}
       </div>
       <div className="canvas-foot">
-        <small className="frame-name" title={caption}>
-          {caption} · J / K
+        <small className="frame-name" title={filename}>
+          {filename}
         </small>
+        <small>{caption} · J / K</small>
         {draft ? (
           <b>
             {draft.w} × {draft.h} px

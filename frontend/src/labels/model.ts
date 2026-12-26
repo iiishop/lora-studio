@@ -86,6 +86,7 @@ export function catalog(p: Project) {
   }
   return {
     group: (id: string) => (id === 'shared' ? '公共' : groups.get(id) || '未命名组'),
+    frame: (row: Row) => numbers.get(row.item_id),
     name: (row: Row) =>
       (items.get(row.item_id)?.filename ?? '选区') + ' · 框 ' + numbers.get(row.item_id),
   }

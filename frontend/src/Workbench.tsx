@@ -62,6 +62,7 @@ const stages = [
   ['训练与样张对比', ChartNoAxesCombined, '设置训练参数、查看进度并比较固定种子的样张。'],
 ] as const
 type Action = {
+  keyboard?: boolean
   kind: 'create' | 'open' | 'import' | 'recent' | 'switch' | 'frame' | 'exit'
   value?: string
 }
@@ -326,11 +327,16 @@ export function Workbench(registry: Registry) {
     enable()
     return () => window.removeEventListener('pywebviewready', enable)
   }, [])
-  function go(n: number) {
+  const focusStation = useRef(false)
+  useLayoutEffect(() => {
+    if (focusStation.current) shell.current?.querySelector('main')?.focus()
+    focusStation.current = false
+  }, [stage])
+  function go(n: number, keyboard = !!document.body.dataset.keyboard) {
     interacted.current = true
     if (training.busy || lock.current) return
     if (n >= 2 && n <= 6 && dirty) {
-      guard({ kind: 'frame', value: String(n) })
+      guard({ kind: 'frame', value: String(n), keyboard })
       return
     }
     if (gate.current && n === stage) {
@@ -338,13 +344,13 @@ export function Workbench(registry: Registry) {
       return
     }
     if (gate.current && n !== stage) {
-      gate.current.leave(() => navigate(n))
+      gate.current.leave(() => navigate(n, keyboard))
       return
     }
-    navigate(n)
+    navigate(n, keyboard)
   }
-  function navigate(n: number) {
-    if (n === 2 || n === 5) {
+  function navigate(n: number, keyboard = !!document.body.dataset.keyboard) {
+    if (n === 2 || n === 4 || n === 5) {
       clear()
       alert('')
     }
@@ -358,9 +364,8 @@ export function Workbench(registry: Registry) {
     cropState('')
     setLabelBusy(false)
     if (n > 2 && stage <= 2) last.current = stage
+    focusStation.current = keyboard && n !== stage
     step(n)
-    if (document.body.dataset.keyboard)
-      queueMicrotask(() => shell.current?.querySelector('main')?.focus())
     expand(false)
   }
   function close() {
@@ -436,7 +441,7 @@ export function Workbench(registry: Registry) {
     }
     if (a.kind === 'frame') {
       close()
-      navigate(Number(a.value))
+      navigate(Number(a.value), a.keyboard)
       return
     }
     if (a.kind === 'switch' && training.running) {
@@ -794,7 +799,7 @@ export function Workbench(registry: Registry) {
         <Shortcuts
           stage={stage}
           go={(n) => {
-            if (!locked) go(n)
+            if (!locked) go(n, true)
           }}
           enabled={single}
           toggle={setSingle}

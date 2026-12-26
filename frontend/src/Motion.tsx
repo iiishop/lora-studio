@@ -137,3 +137,62 @@ export function Count({ n }: { n: number }) {
     </span>
   )
 }
+
+// Read the moving rectangle before the state change, then animate only the
+// compositor transform after layout. Keep child text at its natural scale.
+export function movePanel(panel: HTMLElement, from: DOMRect, slideNeighbor = false) {
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+  if (!panel.animate || document.body.dataset.keyboard || reduce?.matches) return
+  const to = panel.getBoundingClientRect()
+  if (!to.width || !to.height || !from.width || !from.height) return
+  const x = from.width / to.width
+  const y = from.height / to.height
+  const dx = from.left - to.left
+  const dy = from.top - to.top
+  if (x === 1 && y === 1 && !dx && !dy) return
+  const css = getComputedStyle(panel)
+  const duration = durationMs(css, '--panel')
+  if (!duration) return
+  const options = { duration, easing: css.getPropertyValue('--out').trim() || 'ease-out' }
+  const motions = [
+    panel.animate(
+      [{ transform: `translate(${dx}px, ${dy}px) scale(${x}, ${y})` }, { transform: 'none' }],
+      options,
+    ),
+  ]
+  // Sample reciprocal scales along the same eased timeline as the shell.
+  const counter = Array.from({ length: 41 }, (_, i) => {
+    const t = i / 40
+    return { scale: `${1 / (x + (1 - x) * t)} ${1 / (y + (1 - y) * t)}` }
+  })
+  for (const child of panel.children) motions.push(child.animate(counter, options))
+  if (slideNeighbor && panel.nextElementSibling?.matches('.artboard'))
+    motions.push(
+      panel.nextElementSibling.animate(
+        [{ translate: `${from.right - to.right}px` }, { translate: 'none' }],
+        options,
+      ),
+    )
+  function stop() {
+    for (const motion of motions) motion.cancel()
+    window.removeEventListener('resize', stop)
+    reduce?.removeEventListener('change', stop)
+  }
+  motions[0].onfinish = stop
+  window.addEventListener('resize', stop)
+  reduce?.addEventListener('change', stop)
+  return stop
+}
+
+export function usePanelChange(value: boolean) {
+  const start = useRef<{ panel: HTMLElement; rect: DOMRect } | null>(null)
+  useLayoutEffect(() => {
+    const previous = start.current
+    start.current = null
+    if (previous)
+      return movePanel(previous.panel, previous.rect, previous.panel.matches('.sources'))
+  }, [value])
+  return (panel: HTMLElement) => {
+    start.current = { panel, rect: panel.getBoundingClientRect() }
+  }
+}

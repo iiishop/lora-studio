@@ -233,6 +233,7 @@ export function HardwareButton({
   model?: Profile
   t: TrainingState
 }) {
+  const [origin, setOrigin] = useState<DOMRect>()
   const [open, show] = useState(false)
   const {
     profile: { data },
@@ -248,7 +249,8 @@ export function HardwareButton({
         className={'hardware ' + (pressure ? 'warn' : (level ?? ''))}
         title="查看本机硬件与显存"
         aria-haspopup="dialog"
-        onClick={() => {
+        onClick={(e) => {
+          setOrigin(e.currentTarget.getBoundingClientRect())
           refresh()
           show(true)
         }}
@@ -263,7 +265,7 @@ export function HardwareButton({
         {h && level && ' · ' + assessment(model)[level]}
       </button>
       {open && (
-        <Dialog title="本机硬件与显存" close={() => show(false)} drawer focusTitle>
+        <Dialog origin={origin} title="本机硬件与显存" close={() => show(false)} drawer focusTitle>
           <div className="body hardware-detail">
             {!h ? (
               data === undefined ? (
