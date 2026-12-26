@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect, useEffectEvent } from 'react'
+import { single } from '../Shortcuts'
 import { Maximize2, Minimize2, ZoomIn, ZoomOut } from 'lucide-react'
 
 export const fit = { scale: 1, x: 0.5, y: 0.5 }
@@ -32,11 +33,19 @@ export function Viewport({
   const start = useRef({ x: 0, y: 0, view: fit })
   const { scale, x, y } = view
   const zoom = (by: number) => change({ ...view, scale: scale * by })
+  const expandButton = useRef<HTMLButtonElement>(null)
   const root = useRef<HTMLDivElement>(null)
+  const wheelEnd = useRef<number>(undefined)
   const wheel = useEffectEvent((e: WheelEvent) => {
     if (!ready || e.ctrlKey || e.metaKey || e.shiftKey || e.deltaY === 0) return
     if (document.activeElement !== root.current) return
     e.preventDefault()
+    const pair = root.current?.closest('.compare-pair')
+    if (pair) {
+      pair.setAttribute('data-wheel', 'true')
+      clearTimeout(wheelEnd.current)
+      wheelEnd.current = window.setTimeout(() => pair.removeAttribute('data-wheel'), 120)
+    }
     zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12)
   })
   useEffect(() => {
@@ -54,12 +63,26 @@ export function Viewport({
         title="点击聚焦后滚轮缩放，方向键移动，0 适应"
         aria-label={name}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || !ready) return
+          if (
+            e.defaultPrevented ||
+            e.nativeEvent.isComposing ||
+            e.altKey ||
+            e.metaKey ||
+            e.ctrlKey ||
+            !ready
+          )
+            return
           if (e.key === 'Escape') {
             e.stopPropagation()
-            e.currentTarget.blur()
+            if (dragging) {
+              change(start.current.view)
+              drag(false)
+            } else if (scale !== 1) change(fit)
+            else if (expanded) expandButton.current?.click()
+            else e.currentTarget.closest('section')?.querySelector('select')?.focus()
             return
           }
+          if (e.key.length === 1 && !single(e.target)) return
           switch (e.key) {
             case '+':
             case '=':
@@ -118,7 +141,7 @@ export function Viewport({
               drag(true)
             }}
             onPointerMove={(e) => {
-              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+              if (!dragging || !e.currentTarget.hasPointerCapture(e.pointerId)) return
               const origin = start.current,
                 box = e.currentTarget.getBoundingClientRect()
               change({
@@ -160,7 +183,7 @@ export function Viewport({
             {loaded.width} × {loaded.height}
           </small>
         )}
-        <button onClick={(e) => toggle(e.currentTarget)}>
+        <button ref={expandButton} onClick={(e) => toggle(e.currentTarget)}>
           {expanded ? <Minimize2 /> : <Maximize2 />}
           {expanded ? '收起' : '展开'}
         </button>

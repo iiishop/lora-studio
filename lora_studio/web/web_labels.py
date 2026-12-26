@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lora_studio.core import captions
 from lora_studio.core import flow_sampling
@@ -56,6 +56,19 @@ class Save(Draft):
     endpoint: Form | None = None
 
 
+class BatchSave(Input):
+    version: str
+    edits: list[Edit] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_edits(self):
+        if any(not edit.texts for edit in self.edits):
+            raise ValueError("missing slots")
+        if len({edit.crop_id for edit in self.edits}) != len(self.edits):
+            raise ValueError("duplicate crop")
+        return self
+
+
 class Preview(Draft):
     crop_id: str | None = None
     slot: Slot = "中"
@@ -68,6 +81,16 @@ class Plan(Input):
     crop_id: str | None = None
     slot: Slot | None = None
     overwrite: bool = False
+    crop_ids: list[str] = Field(default_factory=list, min_length=1)
+
+    @model_validator(mode="after")
+    def check_subset(self):
+        if self.crop_ids:
+            if self.scope != "group" or self.crop_id is not None:
+                raise ValueError("expected a group subset")
+            if len(set(self.crop_ids)) != len(self.crop_ids):
+                raise ValueError("duplicate crop")
+        return self
 
 
 class Start(Input):
@@ -136,10 +159,10 @@ class Labels:
         self.samples = {}
         self.skipped = {}
         sources = {} if metadata is None else metadata
-        refresh_source = next(
-            (a.source_id for a in project.items if refresh and a.crop_id == refresh),
-            None,
-        )
+        refresh_ids = refresh if isinstance(refresh, set) else {refresh}
+        refresh_sources = {
+            a.source_id for a in project.items if a.crop_id and a.crop_id in refresh_ids
+        }
         groups = {"shared": Group(terms=flow_terms.shared_terms(cfg))}
         self.group_ids = {}
         for asset in project.items:
@@ -161,7 +184,7 @@ class Labels:
                         continue
                     sources[asset.source_id] = source_info(
                         rows[asset.id],
-                        refresh == "*" or refresh_source == asset.source_id,
+                        refresh == "*" or asset.source_id in refresh_sources,
                     )
                 crop = crops.describe(
                     asset.id,
@@ -415,14 +438,20 @@ class Labels:
             for cid in self.settings.groups.get(plan.group, Group()).refs:
                 yield cid, "terms", False
             return
-        for cid in self.samples:
+        # Explicit empty lists fail validation. Only omission selects the full scope.
+        candidates = plan.crop_ids or self.samples
+        for cid in candidates:
+            if cid not in self.samples:
+                raise HTTPException(409, "stale_crop")
             if plan.scope == "crop" and cid != plan.crop_id:
                 continue
             if plan.scope == "group" and self.group(cid) != plan.group:
+                if plan.crop_ids:
+                    raise HTTPException(422, "invalid_input")
                 continue
             for slot in (
                 [plan.slot]
-                if plan.scope == "crop" and plan.slot
+                if plan.scope in ("crop", "group") and plan.slot
                 else slots(self.settings.mode)
             ):
                 yield (
@@ -454,7 +483,7 @@ class Labels:
                 or slot not in ("短", "中")
                 or (
                     self.settings.mode == "混合"
-                    and not (plan.scope == "crop" and plan.slot)
+                    and not (plan.scope in ("crop", "group") and plan.slot)
                 )
             ):
                 raise HTTPException(422, "unavailable")

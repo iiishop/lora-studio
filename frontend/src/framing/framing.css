@@ -18,6 +18,8 @@
   overscroll-behavior: contain;
 }
 .inspector {
+  /* Keep this opaque grid item above the translated canvas during rail changes. */
+  z-index: 1;
   border-right: none;
   border-left: 1px solid var(--line);
   padding: 16px;
@@ -78,6 +80,8 @@
   color: var(--blue);
 }
 .artboard {
+  /* The rail leaves grid flow when it opens as an overlay. */
+  grid-column: 2;
   padding: 8px var(--pad);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -331,9 +335,6 @@
     z-index: 3;
     box-shadow: 8px 0 24px #0007;
   }
-  .artboard {
-    grid-column: 2;
-  }
 }
 .framing.slim {
   --strip: 64px;
@@ -475,5 +476,56 @@
   .tools button,
   .tools select {
     padding-inline: 5px;
+  }
+}
+.art-layer {
+  position:absolute;
+  inset:0;
+  transform-origin:0 0;
+  pointer-events:none;
+}
+.art-layer .region :is(i,span) {
+  scale:var(--inverse,1);
+}
+.art-layer .region span {transform-origin:0 0}
+.framing-main {
+  container: frame / inline-size;
+}
+.canvas-foot .frame-name {
+  flex: 1 1 5rem;
+  min-width: 0;
+}
+.region span, .source em {
+  width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+@media (max-width: 73.99rem) {
+  .framing { --overlay: 1; }
+}
+@media (min-width: 40rem) and (min-height: 30rem) {
+  @container frame (max-width: 58rem) {
+    .framing {
+      --overlay: 1;
+      --strip: 64px;
+      height: auto;
+      min-height: 100%;
+      grid-template-columns: var(--strip) minmax(0, 1fr);
+      grid-template-rows: auto;
+    }
+    .artboard { grid-template-rows: auto minmax(40vh, 1fr) auto; }
+    .tools button, .tools select { min-height: 1.5rem; padding-inline: 4px; }
+    .tools output { min-width: 2.6rem; }
+    .tools button:has(svg) span { display: none; }
+    .viewport { scroll-margin-bottom: 1.5rem; }
+    .sources { max-height: 85vh; }
+    .framing.reveal .sources {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: min(12rem, 60%);
+      z-index: 3;
+    }
+    .inspector { display: none; }
+    .open-inspector { display: flex; }
   }
 }

@@ -1,3 +1,4 @@
+import { usePanelChange } from '../Motion'
 import {
   useMemo,
   useEffect,
@@ -7,8 +8,9 @@ import {
   useState,
   type RefObject,
 } from 'react'
+import { single } from '../Shortcuts'
 import { PanelLeft, Filter } from 'lucide-react'
-import { Dialog } from '../common'
+import { Dialog, GroupMark } from '../common'
 import { type View } from '../Materials'
 import { request, endpoint, type Item, type Project } from '../projects'
 import { Canvas, type DraftRect, type Memory } from './Canvas'
@@ -16,6 +18,7 @@ import { Coordinates, Inspector, group } from './Inspector'
 import { normalize, pixels, type Rect } from './geometry'
 import { Session, sourcePath, type Frame, type Selection, type Receipt } from './session'
 export type Gate = {
+  pendingFrame?: () => void
   closeActive?: (fn: () => void) => void
   leave: (fn: () => void) => void
   pending: () => boolean
@@ -61,6 +64,7 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
   const [form, open] = useState<'new' | 'edit'>(),
     [legacy, ask] = useState<Selection>()
   const [, update] = useReducer((n) => n + 1, 0)
+  const measure = usePanelChange(compact)
   const restoreFocus = useRef(false)
   const focus = useRef<((r: Selection, smooth?: boolean) => void) | null>(null),
     rail = useRef<HTMLDivElement>(null)
@@ -171,6 +175,10 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
         else fn()
       },
       pending: () => !!(s?.dirty || draft || form || legacy),
+      pendingFrame: () => {
+        const pending = p.items.find((x) => matches(x, '?'))
+        if (pending) go(pending.source_id, '?')
+      },
       flush: () => s?.flush(),
     }
     return () => {
@@ -258,7 +266,10 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
             <img loading="lazy" alt="" src={sourcePath(p.id, id) + '/thumbnail'} />
             <span>
               <b>{x.filename}</b>
-              <small>{group(x)}</small>
+              <small>
+                <GroupMark id={x.shared ? null : x.group_id} />
+                {group(x)}
+              </small>
               <small>{label}</small>
             </span>
             <em>{entries.every((x) => x.excluded) ? '–' : count || '?'}</em>
@@ -299,6 +310,17 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
           draft
         )
           return
+        if (e.defaultPrevented) return
+        if (
+          single(e.target) &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          ['j', 'k'].includes(e.key)
+        ) {
+          e.preventDefault()
+          page(e.key === 'j' ? 1 : -1)
+        }
         if (e.key === 'Escape') expand(false)
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
           e.preventDefault()
@@ -310,7 +332,15 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
         ref={rail}
         className="sources"
         onKeyDown={(e) => {
-          if (e.target instanceof HTMLSelectElement) return
+          if (
+            e.nativeEvent.isComposing ||
+            e.defaultPrevented ||
+            e.altKey ||
+            e.metaKey ||
+            e.ctrlKey ||
+            e.target instanceof HTMLSelectElement
+          )
+            return
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault()
             page(e.key === 'ArrowUp' ? -1 : 1)
@@ -322,8 +352,12 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
             aria-label="素材轨折叠"
             title="素材轨折叠"
             onClick={() => {
-              if (matchMedia('(max-width:73.99rem)').matches) expand(!expanded)
-              else collapse(!compact)
+              if (rail.current && getComputedStyle(rail.current).getPropertyValue('--overlay'))
+                expand(!expanded)
+              else {
+                if (rail.current) measure(rail.current)
+                collapse(!compact)
+              }
             }}
           >
             <PanelLeft />
@@ -351,11 +385,20 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
           </label>
         </div>
         {!ids.length && <button onClick={() => go(sid, '')}>清除筛选</button>}
-        {railRows}
+        <div>{railRows}</div>
       </div>
       {s ? (
         <Canvas
           key={sid + s.frame.source_version}
+          filename={items[0]?.filename ?? ''}
+          caption={
+            '第 ' +
+            (ids.indexOf(sid) + 1) +
+            ' / ' +
+            ids.length +
+            ' 张 · 框 ' +
+            (rows.findIndex((r) => r.crop_id === active) + 1)
+          }
           {...{
             s,
             memory,

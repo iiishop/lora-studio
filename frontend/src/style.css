@@ -1,14 +1,14 @@
 :root {
   color-scheme: dark;
-  --bg: #101318;
-  --work: #171b22;
-  --surface: #21262e;
-  --line: #39424f;
-  --text: #e9eef6;
-  --dim: #aeb9cb;
-  --blue: #9cc9ff;
-  --green: #8ad9b2;
-  --gold: #ffcd85;
+  --bg: #101216;
+  --work: #191e25;
+  --surface: #222933;
+  --line: #384352;
+  --text: #edf1f6;
+  --dim: #b3bfce;
+  --blue: #a4ceff;
+  --green: #89dbba;
+  --gold: #ffc981;
   --instant: 0ms;
   --press: 100ms;
   --fast: 150ms;
@@ -118,7 +118,7 @@ input,
 select {
   display: block;
   width: 100%;
-  border-color: #76869b;
+  border-color: #8393a7;
   background: var(--bg);
   margin-top: 6px;
 }
@@ -127,7 +127,7 @@ input::placeholder {
 }
 input:focus,
 select:focus {
-  box-shadow: 0 0 0 4px #9cc9ff14;
+  box-shadow: 0 0 0 4px #a4ceff14;
 }
 input:is([type='checkbox'], [type='radio']) {
   accent-color: var(--blue);
@@ -478,7 +478,7 @@ aside {
   color: var(--dim);
 }
 .tabs button[aria-pressed='true'] {
-  background: #303b49;
+  background: #30435a;
   color: var(--text);
   box-shadow: 0 1px 4px #0004;
 }
@@ -810,12 +810,12 @@ dl > div {
   button:enabled:hover,
   .tasks label:hover,
   .models label:hover {
-    background-color: #303b49;
+    background-color: #30435a;
     color: var(--text);
     border-color: #65758b;
   }
   button.primary:enabled:hover {
-    background: #bad9ff;
+    background: #bedcff;
     color: var(--bg);
   }
   .tile > button:enabled:hover {
@@ -938,7 +938,6 @@ dl > div {
       .forward,
       .back,
       .tasks svg,
-      .digits i,
       .expanded nav,
       details[open] > :not(summary),
       .result,
@@ -1021,7 +1020,7 @@ dl > div {
 }
 .marker {
   position: absolute;
-  background: #303b49;
+  background: #30435a;
   border: 1px solid #465363;
   border-radius: 6px;
   transform-origin: 0 0;
@@ -1052,7 +1051,7 @@ dl > div {
   font-style: normal;
 }
 dialog:has(.steps) {
-  height: min(720px, 100dvh - 32px);
+  max-height: min(720px, 100dvh - 32px);
 }
 dialog:has(.steps) .body {
   flex: 1;
@@ -1144,4 +1143,91 @@ dialog:has(.models), dialog:has(.steps) {
       transform: translateY(3px);
     }
   }
+}
+
+/* The image well stays neutral across stations. */
+:root {
+  --track:#15191f;
+  --raised:#2b3340;
+  --selected:#21374e;
+  --edge:#8393a7;
+  --error:#ffa49b;
+}
+.shell nav, .framing .sources, .labels-grid .label-list { background:var(--track) }
+main, .editing, .label-center {background:var(--work)}
+aside,.framing .inspector,.labels-grid .label-side,dialog,.train-card,.run-log {
+  background:var(--surface)
+}
+dialog,.toast {
+  box-shadow:0 8px 24px #0007,inset 0 1px #ffffff14;
+}
+dialog header, .recovery-strip {background:var(--raised)}
+.shell :is(.viewport,.proof,.sample-view,.labels-grid textarea,.log-lines) {background:var(--bg)}
+.shell :is(input,select,textarea):not([type=checkbox],[type=radio]) {border-color:var(--edge)}
+.shell :focus-visible:not(main) {box-shadow:0 0 0 4px #a4ceff1f}
+.shell svg.lucide {stroke-width:1.75}
+.shell nav button[aria-current], .labels-grid button[aria-pressed=true]:not(.tabs button){background:var(--selected)}
+.group-mark {display:inline-block;width:4px;height:1rem;border-radius:2px;vertical-align:-.18rem;margin-right:8px;background:var(--dim)}
+.group-mark[data-tone='0'] {background:#cdb9ff}
+.group-mark[data-tone='1'] {background:#89d6df}
+.group-mark[data-tone='2'] {background:#f4bfd9}
+.frame-name {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shell .training .train-stack > .train-card {border-radius:0;border-width:1px 0 0;border-color:var(--line);background:transparent;padding-inline:0}
+.train-card.sample-side {background:transparent;border:0;padding:0}
+.training .recovery-strip {padding:12px 16px;border-radius:8px;margin-bottom:16px;color:var(--blue)}
+.shortcuts {flex:none}
+.keymap section, .bulk section {padding-block:12px;border-top:1px solid var(--line)}
+.keymap b, .labels-grid .bulk-open {color:var(--blue)}
+.keymap p {margin-top:4px}
+.keymap > label {margin-bottom:16px}
+.toast {touch-action:pan-y;user-select:none}
+.toast[data-drag=true] {transition:none}
+.toast[data-drag=false] {transition:transform var(--swap) var(--out),opacity var(--panel) var(--out)}
+.shell .meter {position:relative;overflow:hidden;isolation:isolate}
+.shell .meter > i, .training .progress-track i {
+  background:linear-gradient(90deg,#669edf,#89d6df);
+  transition:transform var(--fast) linear;
+}
+.shell .meter > i {top:auto;height:4px;z-index:0}
+.shell .progress-track {height:4px}
+.shell .labels-grid .bulk-open {align-items:center;border:1px solid var(--edge);flex:none;padding:6px}
+.labels-grid .filter-list > small {padding:6px}
+.sample-choice {position:relative}
+.sample-choice > input {position:absolute;top:12px;left:12px;z-index:1;box-shadow:0 0 0 3px var(--bg);cursor:pointer}
+.labels-grid .editing .tabs button[aria-pressed=true] {background:transparent;border-color:transparent}
+.labels-main dialog:has(.bulk) {width:min(48rem,100% - 24px)}
+.bulk fieldset {border:0;padding:0;gap:4px}
+.bulk-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:12px}
+.bulk p {white-space:pre-wrap}
+.bulk mark {background:#ffc981;color:var(--bg)}
+.labels-grid .bulk label.row {display:flex;gap:8px}
+@media (max-width:74rem){.shortcuts[data-waiting=false] span{display:none}}
+@media (max-height:30rem), (max-width:40rem){
+  .shell .bar :is(#label-actions,#training-actions){max-height:none;overflow:visible}
+  .labels-main dialog:has(.bulk){display:block;overflow:auto}
+}
+@media (prefers-reduced-motion:no-preference){
+  body:not([data-keyboard]) .sample-view img{transition-duration:var(--panel)}
+  body:not([data-keyboard]) .shell details[open] > :not(summary){
+    transition:opacity var(--fast) var(--out),transform var(--swap) var(--out);
+    @starting-style {opacity:0;transform:translateY(-4px)}
+  }
+}
+@media (forced-colors:active){
+  [aria-pressed=true],[aria-current]{outline:2px solid Highlight}
+}
+.training .train-head {background:var(--work);border-bottom:1px solid var(--line);padding-bottom:12px}
+.training .checks .train-card {background:var(--surface)}
+.bulk .row {flex-wrap:wrap}
+.labels-grid .bulk .row {margin-block:6px}
+.labels-grid .filter-list .samples {min-height:6rem}
+@media (max-height:36rem) {
+  .labels-grid .filter-list {overflow:auto}
+}
+dialog:has(.steps), dialog.from-trigger, .sources,
+dialog:has(.steps) > *, dialog.from-trigger > *, .sources > * {
+  transform-origin: 0 0;
+}
+body:not([data-keyboard]) dialog.drawer.from-trigger[open] {
+  transition: none;
 }

@@ -143,7 +143,7 @@ export function Monitor({
               <Count n={r.step} />
               {r.total > 0 ? ' / ' + r.total : ''} 步
             </b>
-            <span>Loss　{r.loss ?? '—'}</span>
+            <span>Loss　{r.loss == null ? '—' : <Count n={r.loss} />}</span>
             <small>{date(r.updated_at)}</small>
           </div>
           {r.message && <p className={r.status === 'failed' ? 'warn' : ''}>{r.message}</p>}
@@ -157,7 +157,16 @@ export function Monitor({
             actions &&
             createPortal(
               asking ? (
-                <div className="stop-box">
+                <div
+                  className="stop-box"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      restoreFocus.current = true
+                      ask(false)
+                    }
+                  }}
+                >
                   <Recovery run={r} />
                   <div className="row">
                     <button

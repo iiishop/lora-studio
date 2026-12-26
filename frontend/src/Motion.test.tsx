@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useIndicator } from './Motion'
+import { movePanel, useIndicator } from './Motion'
 import { Workbench } from './Workbench'
 
 function Options({ selected, duration }: { selected: string; duration: string }) {
@@ -82,4 +82,40 @@ it('reserves the work area when the narrow rail opens above sticky content', asy
   } finally {
     style.remove()
   }
+})
+
+it('starts a panel at its trigger, keeps content unscaled and stops on reduced motion', () => {
+  const media = Object.assign(new EventTarget(), { matches: false })
+  vi.stubGlobal('matchMedia', () => media)
+  const panel = document.createElement('div')
+  const content = panel.appendChild(document.createElement('header'))
+  panel.style.setProperty('--panel', '.24s')
+  const cancel = vi.fn()
+  const animate = vi.fn(() => ({ cancel }))
+  Object.assign(panel, { animate, getBoundingClientRect: () => new DOMRect(100, 0, 400, 800) })
+  Object.assign(content, { animate })
+  const from = new DOMRect(180, 8, 200, 40)
+  movePanel(panel, from)
+  expect(animate).toHaveBeenNthCalledWith(
+    1,
+    [{ transform: 'translate(80px, 8px) scale(0.5, 0.05)' }, { transform: 'none' }],
+    expect.objectContaining({ duration: 240 }),
+  )
+  expect(animate).toHaveBeenNthCalledWith(
+    2,
+    expect.arrayContaining([{ scale: '2 20' }, { scale: '1 1' }]),
+    expect.anything(),
+  )
+  media.matches = true
+  media.dispatchEvent(new Event('change'))
+  expect(cancel).toHaveBeenCalledTimes(2)
+  movePanel(panel, from)
+  media.matches = false
+  document.body.dataset.keyboard = 'true'
+  try {
+    movePanel(panel, from)
+  } finally {
+    delete document.body.dataset.keyboard
+  }
+  expect(animate).toHaveBeenCalledTimes(2)
 })

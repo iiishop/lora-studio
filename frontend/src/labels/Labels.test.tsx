@@ -93,25 +93,33 @@ async function setup(review = true, state = data()) {
   const starts: unknown[] = [],
     saves: unknown[] = []
   let settle!: (response: Response) => void
-  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-    const body = init.body && JSON.parse(String(init.body))
-    if (path.endsWith('/test')) return Response.json({ ok: true, error: '' })
-    if (path.endsWith('/cancel')) return new Promise<Response>((done) => (settle = done))
-    if (path.endsWith('/plan'))
-      return Response.json({
-        token: 'one',
-        targets: [{ ...state.rows[0], slot: '中', messages: [] }],
-      })
-    if (path.endsWith('/start') || path.endsWith('/save')) {
-      if (path.endsWith('/save')) saves.push(body)
-      else starts.push(body)
-      return new Promise<Response>((done) => (settle = done))
-    }
-    if (path.endsWith('/preview')) return Response.json({ state, messages: [] })
-    return Response.json(
-      path.endsWith('/projects') ? { items: [p] } : path.endsWith('/demo') ? p : state,
-    )
-  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init: RequestInit) => {
+      const body = init.body && JSON.parse(String(init.body))
+      if (path.endsWith('/test')) return Response.json({ ok: true, error: '' })
+      if (path.endsWith('/cancel')) return new Promise<Response>((done) => (settle = done))
+      if (path.endsWith('/plan'))
+        return Response.json({
+          token: 'one',
+          targets: [{ ...state.rows[0], slot: '中', messages: [] }],
+        })
+      if (path.endsWith('/start') || path.endsWith('/save')) {
+        if (path.endsWith('/save')) saves.push(body)
+        else starts.push(body)
+        return new Promise<Response>((done) => (settle = done))
+      }
+      if (path.endsWith('/preview')) {
+        const result = structuredClone(state)
+        const target = result.rows.find((r) => r.crop_id === body.edit?.crop_id)
+        if (target) Object.assign(target.texts, body.edit.texts)
+        return Response.json({ state: result, messages: [] })
+      }
+      return Response.json(
+        path.endsWith('/projects') ? { items: [p] } : path.endsWith('/demo') ? p : state,
+      )
+    }),
+  )
   render(<Workbench tasks={[]} models={[]} />)
   fireEvent.click(await screen.findByText('合成项目'))
   fireEvent.click(
@@ -121,6 +129,7 @@ async function setup(review = true, state = data()) {
   return {
     starts,
     saves,
+    lost: () => act(async () => settle(new Response(null, { status: 503 }))),
     cancelled: () => act(async () => settle(Response.json(state))),
     conflict: () =>
       act(async () => settle(Response.json({ detail: 'stale_version' }, { status: 409 }))),
@@ -454,4 +463,101 @@ it('disables the diagnostics shortcut until a review save settles', async () => 
   expect(shortcut.disabled).toBe(true)
   await finishSave()
   expect(shortcut.disabled).toBe(false)
+})
+
+it('keeps review focus through a delayed save, respects IME and avoids empty writes', async () => {
+  const { saves, cancelled } = await setup()
+  const field = screen.getByLabelText('中档正文') as HTMLTextAreaElement
+  field.focus()
+  fireEvent.change(field, { target: { value: 'snow' } })
+  fireEvent.keyDown(field, { key: 'Enter', metaKey: true, isComposing: true })
+  fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true, repeat: true })
+  expect(saves).toHaveLength(0)
+  fireEvent.click(screen.getByText('保存并下一项'))
+  expect(field.value).toBe('snow')
+  await cancelled()
+  expect(field.value).toBe('')
+  expect(document.activeElement).toBe(field)
+  fireEvent.keyDown(field, { key: 'Enter', metaKey: true })
+  expect(saves).toHaveLength(1)
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('状态筛选')))
+})
+
+it('scopes literal replacement to checked rows and reconciles a stale batch', async () => {
+  const state = data()
+  for (const row of state.rows) row.texts.中 = 'Snow . Snow'
+  const { saves, conflict } = await setup(true, state)
+  fireEvent.click(screen.getByText('批量操作'))
+  fireEvent.change(screen.getByLabelText('查找'), { target: { value: '.' } })
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '$&' } })
+  fireEvent.click(screen.getByText('预览改词'))
+  fireEvent.click(await screen.findByLabelText(/包含.*框 2/))
+  fireEvent.click(screen.getByText('应用到 1 框 · 1 处'))
+  expect(saves).toEqual([
+    { version: '1', edits: [{ crop_id: 'a', crop_version: 'va', texts: { 中: 'Snow $& Snow' } }] },
+  ])
+  await conflict()
+  expect(await screen.findByText(/未确认 1/)).toBeTruthy()
+  expect(saves).toHaveLength(1)
+})
+
+it('scopes help, G navigation and review keys to non-editable focus', async () => {
+  await setup()
+  const field = screen.getByLabelText('中档正文')
+  fireEvent.keyDown(field, { key: '?' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const main = screen.getByRole('main')
+  main.focus()
+  fireEvent.keyDown(main, { key: '?' })
+  fireEvent.click(screen.getByLabelText('启用单字符快捷键'))
+  fireEvent.click(screen.getByLabelText('关闭'))
+  fireEvent.keyDown(main, { key: 'g' })
+  expect(screen.queryByText('转到步骤 1–6')).toBeNull()
+  fireEvent.click(screen.getByText('快捷键'))
+  fireEvent.click(screen.getByLabelText('启用单字符快捷键'))
+  fireEvent.click(screen.getByLabelText('关闭'))
+  fireEvent.keyDown(main, { key: 'g' })
+  fireEvent.keyDown(main, { key: '4' })
+  expect(await screen.findByRole('heading', { name: '词库与打标准备' })).toBeTruthy()
+})
+
+it('does not expand a checked group or reuse its selection after filtering', async () => {
+  const state = data()
+  state.rows[1].group = 'a'
+  const { starts } = await setup(true, state)
+  fireEvent.click(screen.getByLabelText(/勾选.*框 2/))
+  fireEvent.click(screen.getByText('批量操作'))
+  fireEvent.click(screen.getByText('按组重打'))
+  fireEvent.click(screen.getByText('核对重打范围'))
+  await screen.findByText('请核对最新版本。')
+  const calls = vi.mocked(globalThis.fetch).mock.calls
+  const plan = calls.find(([url]) => String(url).endsWith('/plan'))!
+  expect(JSON.parse(String(plan[1]?.body))).toEqual({
+    version: '1',
+    scope: 'group',
+    group: 'a',
+    slot: '中',
+    crop_ids: ['b'],
+    overwrite: false,
+  })
+  expect(starts).toHaveLength(0)
+  fireEvent.change(screen.getByLabelText('分组筛选'), { target: { value: 'a' } })
+  expect((screen.getByLabelText(/勾选.*框 2/) as HTMLInputElement).checked).toBe(false)
+})
+
+it('reconciles a lost batch receipt without double prefixing', async () => {
+  const state = data()
+  state.rows[0].texts.中 = 'sky'
+  const { saves, lost } = await setup(true, state)
+  fireEvent.click(screen.getByText('批量操作'))
+  fireEvent.click(screen.getByText('加前后缀'))
+  fireEvent.change(screen.getByLabelText('前缀'), { target: { value: 'blue ' } })
+  fireEvent.click(screen.getByText('预览改词'))
+  fireEvent.click(await screen.findByText('应用到 1 框 · 1 处'))
+  state.rows[0].texts.中 = 'blue sky'
+  state.project.version = '2'
+  await lost()
+  expect(await screen.findByText(/已核对 1 框正文一致/)).toBeTruthy()
+  expect(saves).toHaveLength(1)
+  expect((screen.getByLabelText('中档正文') as HTMLTextAreaElement).value).toBe('blue sky')
 })

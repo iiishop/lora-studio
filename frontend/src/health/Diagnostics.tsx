@@ -7,7 +7,7 @@ import {
   TriangleAlert,
   CircleX,
 } from 'lucide-react'
-import { Count } from '../Motion'
+import { Count, useIndicator } from '../Motion'
 import { Dialog } from '../common'
 import { endpoint, request, type Project, type Item } from '../projects'
 import { image } from '../labels/model'
@@ -135,11 +135,13 @@ function Overview({ scan: { summary: s, groups, tags } }: { scan: Scan }) {
 type Pair = { target: Target; row: Item }
 function Compare({
   pairs,
+  exact,
   p,
   busy,
   close,
   exclude,
 }: {
+  exact: boolean
   pairs: Pair[]
   p: Project
   busy: boolean
@@ -159,6 +161,15 @@ function Compare({
   const entries = pairs.map(({ target, row }) =>
     target.crop_id ? [row] : (sources.get(target.source_id) ?? []).filter((x) => !x.excluded),
   )
+  const different =
+    exact &&
+    pairs.every(({ target }) => !target.crop_id) &&
+    entries.every((group) => group.some((item) => item.crop_id)) &&
+    new Set(
+      entries.map((group) =>
+        JSON.stringify(group.map((item) => JSON.stringify(item.region)).sort()),
+      ),
+    ).size > 1
   const all = entries.flat()
   const numbers = new Map(all.map((x, i) => [x.id, i + 1]))
   const kept = all.length - ids.length
@@ -166,6 +177,9 @@ function Compare({
     <Dialog title="并排对比" busy={busy} close={close} focusTitle>
       <div className="body">
         <p>按条目勾选，至少保留一项。在素材分组中可恢复参与。</p>
+        {different && (
+          <p className="warn">原图相同，参与裁切不同。请先逐框核对，再决定是否排除。</p>
+        )}
         <div className="duplicate-grid">
           {pairs.map(({ target: t, row: x }, i) => {
             const src =
@@ -214,7 +228,9 @@ function Compare({
                             checked={ids.includes(item.id)}
                             onFocus={(e) => {
                               if (e.currentTarget.matches(':focus-visible'))
-                                e.currentTarget.closest('label')?.scrollIntoView?.({ block: 'nearest' })
+                                e.currentTarget
+                                  .closest('label')
+                                  ?.scrollIntoView?.({ block: 'nearest' })
                             }}
                             disabled={busy || failed}
                             onChange={(e) =>
@@ -262,23 +278,27 @@ function Compare({
   )
 }
 type Props = {
+  summary?: (s: { id: string; version: string; errors: number } | undefined) => void
   p: Project
   busy: boolean
   accept: (p: Project) => void
   exclude: (ids: string[], comparison: Target[]) => Promise<void>
   locate: (stage: number, item?: Item, key?: string, cropVersion?: string) => void
 }
-export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
+export function Diagnostics({ p, busy, accept, exclude, locate, summary }: Props) {
   const [scan, set] = useState<Scan>()
   const [attempt, retry] = useState(0)
   const [error, fail] = useState(false)
+  const [exact, setExact] = useState(false)
   const [pairs, compare] = useState<Pair[]>()
   const [filter, select] = useState('all')
+  const marker = useIndicator(scan ? filter : '')
   const first = useRef<HTMLDivElement>(null)
   const path = endpoint(p.id)
   useEffect(() => {
     const controller = new AbortController()
     fail(false)
+    summary?.(undefined)
     compare(undefined)
     set(undefined)
     async function read() {
@@ -295,6 +315,7 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
         if (!controller.signal.aborted) accept(latest)
       } else {
         data.issues.sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error'))
+        summary?.({ id: p.id, version: p.version, errors: data.summary.errors })
         set(data)
       }
     }
@@ -302,7 +323,7 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
       if (!controller.signal.aborted) fail(true)
     })
     return () => controller.abort()
-  }, [path, p.version, attempt, accept])
+  }, [path, p.version, attempt, accept, summary])
   const items = new Map(p.items.map((x) => [x.id, x]))
   const visible = scan?.issues.filter(
     (x) =>
@@ -341,7 +362,8 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
         <>
           <Overview scan={scan} />
           <section className="findings">
-            <div className="row">
+            <div className="row tabs" ref={marker}>
+              <i className="marker" />
               <h2>待处理项</h2>
               {Object.entries({
                 all: '全部',
@@ -400,7 +422,10 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
                             ({ target: t }) => !t.source_version || (t.crop_id && !t.crop_version),
                           )
                         }
-                        onClick={() => compare(rows)}
+                        onClick={() => {
+                          setExact(code === 'duplicate')
+                          compare(rows)
+                        }}
                       >
                         <Columns2 />
                         并排对比 · {rows.length} 项
@@ -449,7 +474,7 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
           </section>
           {pairs && (
             <Compare
-              {...{ pairs, p, busy }}
+              {...{ pairs, exact, p, busy }}
               close={() => compare(undefined)}
               exclude={(ids) => {
                 compare(undefined)

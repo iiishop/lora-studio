@@ -387,3 +387,10 @@ main.labels-main {
   border-color: #966f40;
   color: var(--gold);
 }
+.save-receipt {
+  display: block;
+  line-height: 1.5;
+  min-height: 1.5em;
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}

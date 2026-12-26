@@ -12,7 +12,9 @@ from PIL import Image
 from lora_studio.core import flow_terms
 from lora_studio.core import studio_core as core
 from lora_studio.web import web_crops as crops
-from lora_studio.web.web_labels import Cancel, Edit, Labels, Plan, Preview, Probe, Save, Start
+from lora_studio.web.web_labels import (
+    BatchSave, Cancel, Edit, Labels, Plan, Preview, Probe, Save, Start,
+)
 from lora_studio.web.web_vision import VisionError, generate
 
 
@@ -318,8 +320,17 @@ def label_routes(catalog, read, view, index_rows, profiles, commit):
         }
 
     @router.post("/save")
-    def save(pid: str, body: Save):
+    def save(pid: str, body: Save | BatchSave):
         with catalog.writer():
+            if isinstance(body, BatchSave):
+                labels, persist = load(
+                    pid, body.version, refresh={edit.crop_id for edit in body.edits}
+                )
+                for edit in body.edits:
+                    labels.edit(edit, saving=True)
+                persist()
+                return labels.state()
+
             labels, persist = load(
                 pid, body.version, refresh=body.edit.crop_id if body.edit else None
             )

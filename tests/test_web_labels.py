@@ -2,6 +2,7 @@
 
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from threading import Event
 from time import monotonic, sleep
@@ -188,7 +189,7 @@ def test_confirmation_and_late_result(api, tmp_path, vision, change):
     assert data["rows"][0]["texts"]["中"] == ("manual" if change == "edit" else "")
 
 
-def test_discovery_and_conflict(api, tmp_path, vision):
+def grouped_url(api, tmp_path):
     root = tmp_path / "images"
     for folder in ["A", "B"]:
         (root / folder).mkdir(parents=True)
@@ -197,7 +198,11 @@ def test_discovery_and_conflict(api, tmp_path, vision):
     for item in p["items"]:
         src = f"/{p['id']}/sources/{item['source_id']}"
         ok(put(api, src, ok(requests.get(api + src)), [crop()]))
-    url = api + "/" + p["id"] + "/labels"
+    return api + "/" + p["id"] + "/labels"
+
+
+def test_discovery_and_conflict(api, tmp_path, vision):
+    url = grouped_url(api, tmp_path)
     data = state(url)
     a, b = data["rows"]
     groups = data["settings"]["groups"]
@@ -399,3 +404,93 @@ def test_manual_token_and_mixed_validation(api, tmp_path):
     assert (
         post(url, data, "save", settings=data["settings"], edit=edit).status_code == 422
     )
+
+
+def caption_edit(row, **texts):
+    return {
+        "crop_id": row["crop_id"],
+        "crop_version": row["crop_version"],
+        "texts": texts,
+    }
+
+
+def test_batch_save_atomic_partial_slots(api, tmp_path):
+    url, *_ = framed(api, tmp_path)
+    data = state(url)
+    a, b = data["rows"]
+    data = ok(post(url, data, "save", edit=caption_edit(a, 短="keep", 中="old")))
+    first, last = caption_edit(a, 中="new"), caption_edit(b, 中="second")
+    for edits, status in [
+        ([first, last | {"crop_version": "old"}], 409),
+        ([first, last | {"crop_id": "missing"}], 409),
+        ([first, caption_edit(b, 中="hero")], 422),
+        ([first, caption_edit(b)], 422),
+        ([first, first], 422),
+        ([], 422),
+    ]:
+        assert post(url, data, "save", edits=edits).status_code == status
+    for key, value in [("edit", last), ("settings", data["settings"]), ("endpoint", None)]:
+        assert post(url, data, "save", edits=[first], **{key: value}).status_code == 422
+    assert state(url) == data
+    saved = ok(post(url, data, "save", edits=[first, last]))
+    assert saved == state(url)
+    assert saved["rows"][0]["texts"]["短"] == "keep"
+    assert [row["lines"] for row in saved["rows"]] == [["hero, new"], ["hero, second"]]
+    assert post(url, data, "save", edits=[first]).status_code == 409
+
+
+def test_group_subset_confirmation(api, tmp_path, vision):
+    url, *_ = framed(api, tmp_path)
+    data = state(url)
+    data["settings"]["mode"] = "混合"
+    data = ok(
+        post(
+            url, data, "save", endpoint=vision.form, settings=data["settings"],
+            edit=caption_edit(data["rows"][1], 中="old"),
+        )
+    )
+    a, b = data["rows"]
+    selection = dict(scope="group", group=b["group"], crop_ids=[b["crop_id"]], slot="中")
+    plan = ok(post(url, data, "plan", **selection))
+    assert plan["targets"] == []
+    plan = ok(post(url, data, "plan", **selection, overwrite=True))
+    assert [(t["crop_id"], t["slot"], t["overwrite"]) for t in plan["targets"]] == [
+        (b["crop_id"], "中", True)
+    ]
+    assert not vision.calls
+    ok(post(url, data, "start", token=plan["token"]))
+    saved = finish(url)
+    assert saved["rows"][0] == a
+    assert saved["rows"][1]["texts"]["中"] == "Description number 1"
+    assert len(vision.calls) == 1
+    assert vision.calls[0][1].getpixel((0, 0)) == (0, 0, 255)
+
+
+def test_group_subset_never_widens(api, tmp_path, vision):
+    url = grouped_url(api, tmp_path)
+    data = ok(post(url, state(url), "save", endpoint=vision.form))
+    a, b = data["rows"]
+    ids = [a["crop_id"]]
+    for invalid in [None, [], ids * 2, ids + [b["crop_id"]]]:
+        response = post(url, data, "plan", scope="group", group=a["group"], crop_ids=invalid)
+        assert response.status_code == 422
+    assert post(url, data, "plan", scope="all", crop_ids=ids).status_code == 422
+    assert post(url, data, "plan", scope="group", group=a["group"],
+                crop_ids=ids + ["missing"]).status_code == 409
+    assert not vision.calls
+
+
+def test_batch_save_two_windows_one_winner(api, tmp_path):
+    url = grouped_url(api, tmp_path)
+    data = state(url)
+
+    def submit(text):
+        edits = [caption_edit(row, 中=text) for row in data["rows"]]
+        return post(url, data, "save", edits=edits)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(submit, ["first", "second"]))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    saved = state(url)
+    assert saved == next(ok(r) for r in responses if r.status_code == 200)
+    assert len({row["texts"]["中"] for row in saved["rows"]}) == 1

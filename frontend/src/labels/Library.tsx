@@ -1,3 +1,4 @@
+import { GroupMark } from '../common'
 import { useState, useLayoutEffect, useRef } from 'react'
 import { BookOpenText, ScanSearch, TriangleAlert } from 'lucide-react'
 import { Dialog } from '../common'
@@ -117,7 +118,10 @@ export function Library({
         <h3>参考范围</h3>
         {Object.entries(groups).map(([id, g]) => (
           <button key={id} aria-pressed={group === id} onClick={() => choose(id)}>
-            <b>{names.group(id)}</b>
+            <b>
+              <GroupMark id={id} />
+              {names.group(id)}
+            </b>
             <small>
               {g.refs.length} 参考 · {g.terms.length} 词{' '}
               {relevant(id).length > 0 && <span className="warn">{relevant(id).length} 冲突</span>}

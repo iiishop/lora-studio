@@ -284,7 +284,7 @@ it('resumes only a verified point in its original mode after another preflight',
   expect(screen.getByText(/仅权重/)).toBeTruthy()
   expect(screen.queryByText('从第 6 步续训')).toBeNull()
   fireEvent.click(screen.getByText('从第 4 步续训'))
-  fireEvent.click(screen.getByText('运行预检'))
+  fireEvent.click(screen.getByText('重新预检'))
   fireEvent.click(await screen.findByText('已了解风险，继续'))
   fireEvent.click(screen.getByText('从第 4 步续训演练'))
   await screen.findByText('测试日志')
@@ -398,7 +398,9 @@ it('applies hardware advice to the draft only and invalidates the previous ticke
 
 it('keeps export-only engines out of real training and invalidates previews on edits', async () => {
   const { writes, snapshot } = setup()
-  const models = [{ ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } }]
+  const models = [
+    { ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } },
+  ]
   render(<Workbench models={models} tasks={registry.tasks} />)
   fireEvent.click(await screen.findByText('冬日'))
   await screen.findByText('项目已打开')
@@ -407,38 +409,49 @@ it('keeps export-only engines out of real training and invalidates previews on e
   fireEvent.click(apply)
   expect(screen.getByDisplayValue('0.1')).toBeTruthy()
   expect(screen.queryByText(/真实训练/)).toBeNull()
-  const receipt = {version:'one', checks:[], output_dir:'/planned', preview:{'run.toml':'rate = 0.1'}}
+  const receipt = {
+    version: 'one',
+    checks: [],
+    output_dir: '/planned',
+    preview: { 'run.toml': 'rate = 0.1' },
+  }
   writes.mockImplementationOnce(() => Response.json(receipt))
   fireEvent.click(screen.getByText('预览配置'))
   await screen.findByText('rate = 0.1')
-  expect(writes.mock.calls[0][1]).toEqual({version:'one',params:snapshot.recommended})
+  expect(writes.mock.calls[0][1]).toEqual({ version: 'one', params: snapshot.recommended })
   fireEvent.click(screen.getByText('返回配置'))
-  fireEvent.change(screen.getByDisplayValue('0.1'),{target:{value:'0.03'}})
+  fireEvent.change(screen.getByDisplayValue('0.1'), { target: { value: '0.03' } })
   expect(screen.queryByText('rate = 0.1')).toBeNull()
-  writes.mockImplementationOnce(() => Response.json({...receipt, exported:true,output_dir:'/actual', commands:[['train']]}))
+  writes.mockImplementationOnce(() =>
+    Response.json({ ...receipt, exported: true, output_dir: '/actual', commands: [['train']] }),
+  )
   const button = screen.getByText('导出配置包')
   fireEvent.click(button)
   fireEvent.click(button)
   await screen.findByText('/actual')
   expect(writes).toHaveBeenCalledTimes(2)
-  expect(writes.mock.calls[1][1]).toEqual({version:'one',params:{rate:0.03}})
+  expect(writes.mock.calls[1][1]).toEqual({ version: 'one', params: { rate: 0.03 } })
   fireEvent.click(screen.getByText('返回配置'))
   fireEvent.click(screen.getByText('运行预检'))
   await screen.findByText('开始演练')
-  expect(writes.mock.calls[2][1]).toMatchObject({dry_run:true})
+  expect(writes.mock.calls[2][1]).toMatchObject({ dry_run: true })
 })
 
 it('allows export without a rehearsal server and rejects a stale export receipt', async () => {
   const { writes, snapshot } = setup()
   snapshot.dry_run_available = false
-  const models = [{ ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } }]
+  const models = [
+    { ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } },
+  ]
   render(<Workbench models={models} tasks={registry.tasks} />)
   fireEvent.click(await screen.findByText('冬日'))
   await screen.findByText('项目已打开')
   fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
   await screen.findByText(/演练未启用/)
   expect(screen.getByText('运行预检').closest('button')?.disabled).toBe(true)
-  writes.mockImplementationOnce(() => Response.json({version:'other', exported:true, output_dir:'/wrong', checks:[]}))
+  writes.mockImplementationOnce(() =>
+    Response.json({ version: 'other', exported: true, output_dir: '/wrong', checks: [] }),
+  )
   fireEvent.click(screen.getByText('导出配置包'))
   await screen.findByText(/项目或预检已过期/)
   expect(screen.queryByText('/wrong')).toBeNull()
@@ -447,31 +460,43 @@ it('allows export without a rehearsal server and rejects a stale export receipt'
 
 it('protects manual values from either recommendation entry and undoes only selected changes', async () => {
   const { snapshot } = setup()
-  const models = [{...registry.models[0], fields:[
-    {...fields[0],key:'steps',label:'目标总步数',max:1000},
-    {...fields[0],key:'every',label:'保存间隔',max:1000},
-    {...fields[0],key:'output',label:'输出目录',type:'directory' as const},
-  ]}]
-  snapshot.params = {steps:30, every:6, output:'/old'}
-  snapshot.recommended = {steps:60, every:12, output:'/default'}
+  const models = [
+    {
+      ...registry.models[0],
+      fields: [
+        { ...fields[0], key: 'steps', label: '目标总步数', max: 1000 },
+        { ...fields[0], key: 'every', label: '保存间隔', max: 1000 },
+        { ...fields[0], key: 'output', label: '输出目录', type: 'directory' as const },
+      ],
+    },
+  ]
+  snapshot.params = { steps: 30, every: 6, output: '/old' }
+  snapshot.recommended = { steps: 60, every: 12, output: '/default' }
   render(<Workbench models={models} tasks={registry.tasks} />)
   fireEvent.click(await screen.findByText('冬日'))
   await screen.findByText('项目已打开')
   fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
-  for (const [original, value] of [['30','80'], ['6','10'], ['/old','/custom']]) {
-    fireEvent.change(await screen.findByDisplayValue(original), {target:{value}})
+  for (const [original, value] of [
+    ['30', '80'],
+    ['6', '10'],
+    ['/old', '/custom'],
+  ]) {
+    fireEvent.change(await screen.findByDisplayValue(original), { target: { value } })
   }
-  for (const title of ['智能推荐参数','查看推荐差异']) {
+  for (const title of ['智能推荐参数', '查看推荐差异']) {
     fireEvent.click(screen.getByText(title))
-    const steps = screen.getByRole('checkbox',{name:/目标总步数/}) as HTMLInputElement
+    const steps = screen.getByRole('checkbox', { name: /目标总步数/ }) as HTMLInputElement
     expect(steps.checked).toBe(false)
-    expect((screen.getByRole('checkbox',{name:/保存间隔/}) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: /保存间隔/ }) as HTMLInputElement).checked).toBe(
+      false,
+    )
     fireEvent.click(steps)
     fireEvent.click(screen.getByText('应用推荐值'))
     expect(screen.getByDisplayValue('60')).toBeTruthy()
     expect(screen.getByDisplayValue('10')).toBeTruthy()
     fireEvent.click(screen.getByText('撤销推荐'))
-    for(const original of ['80','10','/custom']) expect(screen.getByDisplayValue(original)).toBeTruthy()
+    for (const original of ['80', '10', '/custom'])
+      expect(screen.getByDisplayValue(original)).toBeTruthy()
   }
 })
 
@@ -480,9 +505,16 @@ it('separates empty presets from training and export readiness', async () => {
   snapshot.included = 0
   snapshot.dry_run_available = false
   snapshot.recommendation = {
-    count: 0, level: 'trial', epochs: null, mock: true, reasons: [], budget_mib: 14161,
+    count: 0,
+    level: 'trial',
+    epochs: null,
+    mock: true,
+    reasons: [],
+    budget_mib: 14161,
   }
-  const models = [{ ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } }]
+  const models = [
+    { ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } },
+  ]
   render(<Workbench models={models} tasks={registry.tasks} />)
   fireEvent.click(await screen.findByText('冬日'))
   await screen.findByText('项目已打开')
@@ -492,4 +524,32 @@ it('separates empty presets from training and export readiness', async () => {
   expect(screen.queryByText(/导出 · 演练/)).toBeNull()
   expect(screen.getByText('导出配置包').closest('button')?.disabled).toBe(true)
   expect(screen.getByText('预览配置').closest('button')?.disabled).toBe(false)
+})
+
+it('shows only the latest resumable step and retains ordered comparison across stations', async () => {
+  const { writes } = setup([
+    {
+      ...run,
+      status: 'stopped',
+      checkpoints: [2, 4, 6].map((step) => ({
+        step,
+        weight: true,
+        resumable: step !== 6,
+        samples: [],
+        reason: '',
+      })),
+    },
+  ])
+  await enter()
+  expect(await screen.findByText('载入 4 步断点')).toBeTruthy()
+  fireEvent.click(screen.getByText('版本与样张'))
+  const left = screen.getByRole('combobox', { name: '左侧 A' }) as HTMLSelectElement
+  const id = JSON.stringify([run.run_id, 2])
+  fireEvent.change(left, { target: { value: id } })
+  fireEvent.click(screen.getByRole('button', { name: /项目与配置/ }))
+  fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
+  expect((screen.getByRole('combobox', { name: '左侧 A' }) as HTMLSelectElement).value).toBe(id)
+  fireEvent.click(screen.getByText('训练配置'))
+  fireEvent.click(screen.getByText('载入 4 步断点'))
+  expect(writes).not.toHaveBeenCalled()
 })

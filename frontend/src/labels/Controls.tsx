@@ -1,16 +1,29 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Copy, Maximize2, Plus, X, Pencil, TriangleAlert } from 'lucide-react'
 import { Dialog } from '../common'
 
 export function Transcript({ title, text }: { title: string; text: string }) {
   const [open, expand] = useState(false)
   const [feedback, set] = useState('')
+  const sequence = useRef(0),
+    timer = useRef<number>(undefined)
+  useEffect(
+    () => () => {
+      sequence.current++
+      clearTimeout(timer.current)
+    },
+    [text],
+  )
   async function copy() {
+    const id = ++sequence.current
+    clearTimeout(timer.current)
     try {
       await navigator.clipboard.writeText(text)
+      if (id !== sequence.current) return
       set('已复制')
+      timer.current = window.setTimeout(() => set(''), 1500)
     } catch {
-      set('请选中文字手动复制')
+      if (id === sequence.current) set('请选中文字手动复制')
     }
   }
   return (
