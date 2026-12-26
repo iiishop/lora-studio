@@ -249,6 +249,7 @@ export function Workbench(registry: Registry) {
       return
     }
     close()
+    if (a.kind === 'import') clear()
     if (a.kind === 'recent') {
       void run('open', async () => accept(await request<Project>(endpoint(a.value!)), '项目已打开'))
     } else {

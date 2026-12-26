@@ -146,7 +146,7 @@ it('uses registry capabilities and authoritative prefixes for flat tasks with fo
   expect(screen.queryByText(/单项皮肤词/)).toBeNull()
 })
 
-it('preserves wizard input across steps, checks the bridge cancel, creates once and reopens from disk', async () => {
+it('preserves wizard input across steps, checks the bridge cancel, creates once and reopens by ID', async () => {
   const writes: unknown[] = []
   let reads = 0
   vi.stubGlobal('pywebview', { api: { choose_directory: async () => null } })
@@ -160,6 +160,8 @@ it('preserves wizard input across steps, checks the bridge cancel, creates once 
   })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (init.method === 'POST') {
+      if (path.endsWith('/import'))
+        return Response.json({ project, added: 1, duplicates: 0, warnings: [] })
       writes.push(JSON.parse(String(init.body)))
       return Response.json({ ...project, items: [] })
     }
@@ -186,6 +188,12 @@ it('preserves wizard input across steps, checks the bridge cancel, creates once 
   expect(writes).toEqual([
     { name: '冬日', directory: '/test', trigger: 'j', task_type: 'portrait', base_model: 'demo' },
   ])
+  fireEvent.click(screen.getByText('选择源图目录'))
+  fireEvent.change(screen.getByLabelText('源图目录'), { target: { value: '/images' } })
+  fireEvent.click(screen.getByText('导入到「冬日」'))
+  await screen.findByText('已加入 1 张源图')
+  expect(screen.getAllByRole('button', { name: /same.png/ })).toHaveLength(2)
+  expect(screen.queryByText('项目已创建，选择源图目录')).toBeNull()
   app.unmount()
   render(<App />)
   fireEvent.click(await screen.findByText('冬日'))

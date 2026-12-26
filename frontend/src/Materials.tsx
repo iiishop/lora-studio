@@ -215,7 +215,7 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
     }
     main.addEventListener('scroll', remember)
     return () => main.removeEventListener('scroll', remember)
-  }, [view])
+  }, [view, p])
   useLayoutEffect(() => {
     if (view.anchor) return
     list.current
