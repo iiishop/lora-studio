@@ -529,11 +529,13 @@ def state_info(path):
     return info
 
 
-def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
-    c = validate(c, dry_run=dry_run)
-    model = None if dry_run else BASES[c["base"]]
+def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False, export_only=False):
+    c = validate(c, dry_run=dry_run or export_only)
+    model = BASES.get(c["base"], ROOT / "models/moss/base.safetensors") if export_only else (
+        None if dry_run else BASES[c["base"]]
+    )
     for p in [model, TE, VAE, TOK / "tokenizer.json", PY, SD / "moss_image_train_network.py"]:
-        if not dry_run and not p.is_file():
+        if not (dry_run or export_only) and not p.is_file():
             raise FileNotFoundError(p)
     if not items:
         raise ValueError("请先导入图片")
@@ -601,6 +603,14 @@ def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
         from lora_studio.core import flow_snapshot
         flow_snapshot.record(run, items, c, ["dry_run", f"--dataset_config={run / 'dataset.toml'}"])
         return []
+    cmd = training_command(run, c, model, items)
+    from lora_studio.core import flow_snapshot
+    flow_snapshot.record(run, items, c, cmd)
+    return cmd
+
+
+def training_command(run, c, model, items=None):
+    """Build the same argv for preview and execution. Only execution writes prompts."""
     kw = dict(
         pretrained_model_name_or_path=model,
         text_encoder=TE,
@@ -630,7 +640,7 @@ def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
         seed=c["seed"],
         save_every_n_steps=c["every"],
     )
-    if state:
+    if c["resume"]:
         kw["resume"] = str(Path(c["resume"]))
         # Restore optimizer state but count just this segment; otherwise kohya skips whole epochs.
         kw["initial_step"] = 0
@@ -639,7 +649,7 @@ def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
     kw["save_last_n_steps_state"] = c["every"]
     if c["swap"]:
         kw["blocks_to_swap"] = c["swap"]
-    if c["preview"]:
+    if c["preview"] and items is not None:
         rows = c.get("exam_rows") or [dict(prompt=p, seed=c["seed"]) for p in sample_texts(items, c)]
         save(
             run / "prompts.json",
@@ -656,6 +666,7 @@ def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
                 for q in rows
             ],
         )
+    if c["preview"]:
         kw.update(sample_prompts=run / "prompts.json", sample_every_n_steps=c["every"])
     flags = "network_train_unet_only gradient_checkpointing cache_latents cache_latents_to_disk cache_text_encoder_outputs cache_text_encoder_outputs_to_disk save_state save_state_on_train_end persistent_data_loader_workers".split()
     cmd = (
@@ -663,8 +674,6 @@ def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
         + [f"--{k}={v}" for k, v in kw.items()]
         + ["--" + k for k in flags]
     )
-    from lora_studio.core import flow_snapshot
-    flow_snapshot.record(run, items, c, cmd)
     return cmd
 
 

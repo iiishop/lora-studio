@@ -2,7 +2,9 @@ import { Workbench } from './Workbench'
 import type { Profile as Entry } from './projects'
 import { useEffect, useState } from 'react'
 
-type State = { phase: 'loading' | 'error' } | { phase: 'ready'; models: Entry[]; tasks: Entry[] }
+type State =
+  | { phase: 'loading' | 'error' }
+  | { phase: 'ready'; models: Entry[]; tasks: Entry[]; issues: string[] }
 
 async function read(path: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(path, { signal, cache: 'no-store' })
@@ -39,7 +41,21 @@ async function load(signal: AbortSignal): Promise<State> {
   if (!health || typeof health !== 'object' || !('status' in health) || health.status !== 'ok') {
     throw new Error('Service unavailable')
   }
-  return { phase: 'ready', models: entries(models), tasks: entries(tasks) }
+  const issues =
+    models && typeof models === 'object' && 'errors' in models && Array.isArray(models.errors)
+      ? models.errors.filter((message): message is string => typeof message === 'string')
+      : []
+  const profiles = entries(models)
+  const names = new Map<string, number>()
+  for (const { name } of profiles) names.set(name, (names.get(name) ?? 0) + 1)
+  return {
+    phase: 'ready',
+    issues,
+    tasks: entries(tasks),
+    models: profiles.map((m) =>
+      names.get(m.name) === 1 ? m : { ...m, name: m.name + ' · ' + m.id },
+    ),
+  }
 }
 
 export default function App() {
@@ -77,7 +93,8 @@ export default function App() {
         <button onClick={retry}>重试</button>
       </main>
     )
-  if (state.phase === 'ready') return <Workbench models={state.models} tasks={state.tasks} />
+  if (state.phase === 'ready')
+    return <Workbench issues={state.issues} models={state.models} tasks={state.tasks} />
   return (
     <main className="welcome">
       <h1>LoRA Studio</h1>

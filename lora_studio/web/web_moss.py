@@ -65,13 +65,28 @@ def dependencies(cfg):
 def prepare(folder, items, cfg, renderer, stop, dry, state):
     cmd = core.prepare(folder, items, cfg, stop, renderer=renderer, dry_run=dry)
     if dry:
-        return [
-            sys.executable,
-            "-I",
-            "-u",
-            str(Path(__file__).with_name("web_rehearsal.py")),
-            str(folder),
-            str(state) if state else "",
-        ]
+        return rehearsal(folder, state)
     core.save(folder / "command.json", cmd)
     return cmd
+
+
+def rehearsal(folder, state):
+    return [
+        sys.executable,
+        "-I",
+        "-u",
+        str(Path(__file__).with_name("web_rehearsal.py")),
+        str(folder),
+        str(state) if state else "",
+    ]
+
+
+def export(folder, items, cfg, renderer, stop):
+    cmd = core.prepare(folder, items, cfg, stop, renderer=renderer, export_only=True)
+    core.save(folder / "command.json", cmd)
+    return [cmd]
+
+
+def plan(folder, cfg):
+    model = core.BASES.get(cfg["base"], core.ROOT / "models/moss/base.safetensors")
+    return {"command.json": core.training_command(folder, cfg, model)}

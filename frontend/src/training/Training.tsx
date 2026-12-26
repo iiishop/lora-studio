@@ -43,8 +43,12 @@ export function Training({
   const model = models.find((m) => m.id === s?.model_id)
   const { params, errors } = parse(model?.fields ?? [], t.values)
   const enabled =
-    model?.status === 'executable' && !!model.fields?.length && !t.locked && !t.running
-  function inspect() {
+    (t.canTrain || t.canDry) &&
+    model?.status === 'executable' &&
+    !!model.fields?.length &&
+    !t.locked &&
+    !t.running
+  function inspect(action?: 'preview' | 'export') {
     if (Object.keys(errors).length) {
       const field = document.querySelector<HTMLInputElement>('.training [aria-invalid=true]')
       const details = field?.closest('details')
@@ -52,7 +56,8 @@ export function Training({
       field?.focus()
       return
     }
-    void t.preflight(params)
+    if (action) void t.pack(action, params)
+    else void t.preflight(params)
   }
   function restore(run: Run, step: number) {
     if (run.model_id !== p.base_model || (run.dry_run && !s?.dry_run_available)) {
@@ -115,7 +120,7 @@ export function Training({
       ) : (
         <>
           <div hidden={tab !== 0}>
-            <Settings key={s.model_id} {...{ p, t, models, errors, go }} />
+            <Settings key={s.model_id} {...{ p, t, models, errors, go, inspect }} />
           </div>
           {tab === 1 &&
             (r ? (
@@ -142,16 +147,20 @@ export function Training({
                 {tab === 0 ? (
                   <>
                     <span className={t.dry ? 'warn' : ''}>
-                      {mode(t.dry)} ·{' '}
-                      {t.running
-                        ? '已有任务运行中'
-                        : t.report
-                          ? t.guarded
-                            ? '预检通过'
-                            : '请核对预检结果'
-                          : t.changed
-                            ? '需重新预检'
-                            : '等待预检'}
+                      {t.canTrain || t.canDry ? mode(t.dry) : '本机运行不可用'} ·{' '}
+                      {(s.recommendation?.count ?? s.included) === 0 && !t.running
+                        ? '请先导入并裁切'
+                        : !t.canTrain && !t.canDry
+                          ? '请核对模型能力'
+                          : t.running
+                            ? '已有任务运行中'
+                            : t.report
+                              ? t.guarded
+                                ? '预检通过'
+                                : '请核对预检结果'
+                              : t.changed
+                                ? '需重新预检'
+                                : '等待预检'}
                     </span>
                     {t.changed && (
                       <button disabled={!!busy} onClick={t.reset}>
@@ -161,7 +170,7 @@ export function Training({
                     <button
                       className={t.report ? '' : 'primary'}
                       disabled={!enabled}
-                      onClick={inspect}
+                      onClick={() => inspect()}
                     >
                       {busy === 'preflight' ? '正在预检…' : t.report ? '重新预检' : '运行预检'}
                     </button>

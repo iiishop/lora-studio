@@ -310,3 +310,43 @@ body[data-keyboard='true'] .sample-view img {
 .train-field select {
   scroll-margin-block: 6rem;
 }
+.package pre, .package code {
+  display: block;
+  user-select: text;
+  white-space: pre-wrap;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--green);
+}
+.package details, .reason {
+  background: var(--surface);
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.reason p, .package p { margin-top: 6px; }
+
+.recommendation-option {
+  padding: 10px 0;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.switch-info {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 12rem;
+  max-height: 25dvh;
+  overflow: auto;
+}
+.switch-info small { margin: 0; }
+dialog .switch-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--work);
+  padding: 8px 16px;
+  z-index: 1;
+}
+@media (max-height: 29.99rem) {
+  dialog[open]:has(.switch-footer) { display: flex; }
+  dialog:has(.switch-footer) .body { overflow: auto; }
+}

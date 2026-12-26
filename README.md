@@ -40,7 +40,37 @@ uv run --locked --extra desktop web_studio.py
 
 默认产物位于项目的 `runs/train/<运行 ID>` 或 `runs/dry_run/<运行 ID>`。历史索引在本机 `projects/.training.sqlite`。保留索引和产物目录。停止后等待进程退出，只从已核对的状态续训。保持项目、源图、模式与参数一致，可调整输出目录和目标总步数。续训单独生成新版本。仅有权重时无法恢复优化器。
 
-## 扩展
+## 硬件建议与数据集体检
+
+- `GET /api/hardware/profile?project_id=…` 返回第 0 张 NVIDIA 卡的总量、空闲量、进程占用、驱动、主存、磁盘、Python 和缺失文件。容量单位为 MiB。plans 按模型 ID 返回推荐尺寸、rank、预算和最终参数的显存估算，使用与 assess 相同的估算公式。没有读数时 GPU 为 null。模拟只用于测试，真实启动重新检查本机。
+- `POST /api/hardware/assess` 传 `{model_id,params,project_id?}`，返回估算值 required_mib、level、reasons 和可选用的降压参数 patch。它只评估资源，训练入口另看 capabilities 和预检。训练建议取近期至多三次空闲量的最低值，预留总量的 12% 或 1 GiB 中较大者。ComfyUI 占用已计入空闲量。没有同机峰值验证，勿把估算当作实训保证。
+- `GET /api/projects/{pid}/diagnostics` 返回 version、summary、issues、groups、tags。按纳入的源图和有效框检查重复、分辨率、比例、分组、标注、词冲突和触发词覆盖。按 issues[].targets 定位。比对后排除用项目 PATCH 传 version、comparison（含源文件版本及适用的裁切版本）和 items，仅设 excluded=true。409 时重新读取再比对。排除可撤销，原图保留。
+
+## 模型、导出与本地扩展
+
+`GET /api/registry/models` 中 status 表示适配器是否存在。分别查看 capabilities.export、dry_run、train。演练还需要 dry_run_available 为真。MOSS 保留本机实训、样张与续训。其他内置模型及其扩展可导出、可在开启演练时模拟训练，实训由外部环境完成。演练不会运行外部脚本或验证权重。
+
+|模型 ID|训练器与权重组件（文件名省略 .safetensors）|标注与注意事项|
+|---|---|---|
+|sdxl、pony|sd-scripts · pretrained_model_name_or_path|1024 多桶。Pony 用全局词、变体词和质量标签，先核实 XL 架构、预测类型、双编码器和许可|
+|flux|sd-scripts · pretrained_model_name_or_path、clip_l、t5xxl、ae|FLUX.1 dev，自然语言长句|
+|anima|sd-scripts · pretrained_model_name_or_path、qwen3、vae|Qwen3 0.6B 和 Qwen-Image VAE|
+|qwen|musubi-tuner · dit、text_encoder、vae|Qwen-Image original，Qwen2.5-VL，使用原始 bf16 权重|
+|krea2|musubi-tuner · dit、text_encoder、vae|Krea 2 RAW、Qwen3-VL 4B、Qwen-Image VAE，长句描述|
+
+1. 另行安装 [sd-scripts](https://github.com/kohya-ss/sd-scripts/tree/88ff6b5391e89822d0463df8769591273d0d28b1) 或 [musubi-tuner](https://github.com/kohya-ss/musubi-tuner/tree/f8a1b03794a49239a3539015075f5123d6c07d66)。默认查找仓库根下同名目录及其独立 .venv，可用 LORA_SD_SCRIPTS、LORA_MUSUBI 指向对应目录。组件放在 `models/<模型 ID>/<组件>.safetensors`，可用 LORA_WEIGHTS 替换 models 根目录。MOSS 继续用原路径。先在独立环境检查 Python 依赖、Accelerate、CUDA、bf16、优化器和可选 FP8 支持，再核对脚本版本、磁盘、权重与许可。工作台仅静态检查路径。
+2. `GET /api/projects/{pid}/training` 返回 params、recommended 和 recommendation。新模型以每框人物 15、画风 30、服装或物件 40 次曝光作为实验起点，画风学习率减半。单卡微批和累积默认均为 1，epochs 只作折算，导出只设置总步数。显存不足时按分辨率档位和 rank 降档复核，仍超预算则标记 avoid。手改项默认不参与推荐覆盖，勾选应用后可撤销。MOSS 保留原步数取整和参数。
+3. 向同一路径下的 `/preview` 或 `/export` POST `{version,params}`。前者预览，后者成功时 exported=true，写入输出根目录的 `export/<唯一 ID>`。检查 checks 和 output_dir。每次导出独立，未完成的目录不可用于训练。MOSS 使用 dataset.toml 与 command.json，缺底模时先替换 models/moss/base.safetensors 占位路径。其他模型写入裁切 PNG、同名 TXT、images.json、dataset.toml、run.toml 和 commands.json。配置使用绝对路径，移动后需更新。核对后在对应引擎根目录、激活其环境，按 commands.json 的参数数组顺序逐条运行，前一步成功后再继续。musubi 依次缓存潜变量、缓存文本、训练。修改图文后重新导出。生成的命令不经过 shell，保留带空格的路径。
+
+将如下内容保存为仓库根目录的 `local-profiles/ink.json`，重启工作台。也可设置 LORA_PROFILES 指向专用目录，使用同字段的平铺 TOML。每个文件一个模型，UTF-8，最多 64 KiB。
+
+```json
+{"id":"ink-xl","name":"Ink XL","template":"sdxl","vram_mib":9216,"rank":12,"lr":0.0001,"res":1024}
+```
+
+必填 id、name、template。template 只能引用表中内置 ID，其余参数省略时继承模板。完整校验见 `GET /api/registry/profile-schema`。禁止自定义脚本、路径、网络模块和额外参数。按文件名顺序加载，重复 ID、非法文件跳过并记入注册表 errors。自定义权重目录使用新 ID。全新引擎仍需可信代码接入。
+
+## 开发扩展
 
 在 `lora_studio/web/workbench.py` 的 ModelRegistry 注册唯一 ID 的 ModelProfile。未绑定适配器的模板只可预览。接入训练时参考 MossAdapter 和 `lora_studio/web/web_moss.py`，提供默认值、按任务与样本数计算的推荐值、字段定义、依赖检查及导出命令。独立训练格式还需实现对应的进度、断点与产物校验。任务类型在 TaskTypeRegistry 中声明。客户端从 `/api/registry/models` 读取字段和能力。训练器、Python 路径和执行逻辑仅由可信本地代码提供。
 

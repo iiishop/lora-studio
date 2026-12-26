@@ -12,6 +12,7 @@ from lora_studio.core import flow_exam
 from lora_studio.core import studio_core as core
 from lora_studio.web import hardware
 from lora_studio.web import web_crops as crops
+from lora_studio.web.models import recommend
 from lora_studio.web.web_labels import Input, Labels, slots
 from lora_studio.web.web_runs import ACTIVE, log, now, restore
 
@@ -21,9 +22,12 @@ class Source(Input):
     step: int
 
 
-class Plan(Input):
+class Export(Input):
     version: str
     params: dict[str, str | int | float | bool]
+
+
+class Plan(Export):
     dry_run: bool
     resume: Source | None = None
 
@@ -73,6 +77,8 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
     manager.catalog = catalog
     router = APIRouter(prefix="/{pid}/training")
 
+    planning_device = hardware.planning_probe()
+
     def load(pid, expected=None):
         file = catalog.file(pid)
         raw, data = read(file)
@@ -88,18 +94,40 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
         )
         return project, data, task, model, counts
 
+    def resolve(project, data, task, refresh=None):
+        return Labels(
+            project,
+            data,
+            index_rows(data, project.id),
+            bool({"skin", "outfit"}.intersection(task.triggers)),
+            {},
+            refresh,
+        )
+
     @router.get("")
     def snapshot(pid: str):
         project, data, task, model, counts = load(pid)
         history = manager.history(pid)
         params, recommended = {}, {}
+        recommendation = None
         if fields(model):
-            defaults = model.adapter.preset(task, max(1, counts["included"]))
+            mock = manager.hardware_mock
+            device = hardware.simulated(mock) if mock else planning_device()
+            defaults, recommendation = recommend(
+                model, task, len(resolve(project, data, task).samples), device
+            )
+            recommendation["mock"] = bool(mock)
             defaults["output"] = str(Path(project.directory) / "runs")
             recommended = {f["key"]: defaults[f["key"]] for f in fields(model)}
             params = recommended | {
                 k: data["config"][k] for k in recommended if k in data["config"]
             }
+            for field in fields(model):
+                key = field["key"]
+                try:
+                    normalize(field, params[key])
+                except (TypeError, ValueError, OverflowError):
+                    params[key] = recommended[key]
             last = next(
                 (
                     r
@@ -122,11 +150,12 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
             dry_run_available=manager.allow_dry_run,
             params=params,
             recommended=recommended,
+            recommendation=recommendation,
             runs=list(map(public, history)),
             **counts,
         )
 
-    def check(pid, body, rid):
+    def check(pid, body, rid, exporting=False):
         project, data, task, model, counts = load(pid, body.version)
         checks = []
         result = dict(
@@ -145,7 +174,7 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
         if not fields(model):
             add("model", "此模型尚无训练适配器")
             return result, None
-        if body.dry_run and not manager.allow_dry_run:
+        if body.dry_run and not exporting and not manager.allow_dry_run:
             add("dry_run", "本服务未启用演练")
         params = {}
         for field in fields(model):
@@ -167,7 +196,11 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
                 and (root != Path(project.directory) / "runs" or root.is_symlink())
             ):
                 raise ValueError
-            folder = root / ("dry_run" if body.dry_run else "train") / rid
+            folder = (
+                root
+                / ("export" if exporting else "dry_run" if body.dry_run else "train")
+                / rid
+            )
             if folder.exists() or folder.is_symlink() or folder.resolve() != folder:
                 raise ValueError
             parent = next(p for p in folder.parents if p.exists())
@@ -179,14 +212,7 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
             add("output", "请选择已存在、可写的绝对目录")
             return result, None
         cfg = data["config"]
-        labels = Labels(
-            project,
-            data,
-            index_rows(data, pid),
-            bool({"skin", "outfit"}.intersection(task.triggers)),
-            {},
-            "*",
-        )
+        labels = resolve(project, data, task, "*")
         samples = labels.samples
         result["included"] = len(samples)
         invalid = sum(reason != "excluded" for reason in labels.skipped.values())
@@ -203,6 +229,11 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
         if any(labels.group(cid) in labels.blocked for cid in samples):
             add("conflict", "参与训练的分组有未解决的专属词冲突")
         original_cfg = cfg.copy()
+        training = model.adapter.training
+        if hasattr(training, "recipe"):
+            cfg.update(preview=False, side=512, label_line=False)
+            if not body.dry_run:
+                add("model", "仅支持导出与演练，实训请使用独立训练环境")
         cfg.update(params)
         cfg.update(name="studio", weights="", resume="", trigger=project.trigger)
         cfg.setdefault("kind", model.adapter.preset(task, len(samples))["kind"])
@@ -241,15 +272,22 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
                 bad += 1
         if bad:
             add("caption_mode", f"{bad} 个选区缺少有效标注或裁切已变更，请返回审阅")
-        training = model.adapter.training
-        if body.dry_run:
+        if hasattr(training, "plan") and exporting:
+            result["preview"] = training.plan(folder, cfg)
+        if exporting:
+            for name, path in training.dependencies(cfg).items():
+                if not path or not path.is_file():
+                    add("dependency", f"外部训练前请配置 {name}", "warning")
+        elif body.dry_run:
             for name in ["GPU", *training.dependencies(cfg)]:
                 add("dry_run", f"演练未检查{name}", "skipped")
         else:
             for title, path in training.dependencies(cfg).items():
                 if not path or not path.is_file():
                     add("base", f"缺少{title}，请配置 {path or '模型目录并重启工作台'}")
-            advice = hardware.advise(model, params, hardware.gpu(), hardware.disk(parent))
+            advice = hardware.advise(
+                model, params, hardware.gpu(), hardware.disk(parent)
+            )
             add("gpu", " · ".join(advice["reasons"]), advice["level"])
         offset = 0
         history = manager.history(pid)
@@ -309,6 +347,9 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
                 output_res=params["res"],
             )
 
+        if exporting:
+            return result, lambda: training.export(folder, items, cfg, render, None)
+
         def prepare(stop):
             if body.resume and not restore(src, offset):
                 raise ValueError("Invalid checkpoint")
@@ -353,6 +394,34 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
             ("演练 · 不生成真实权重" if body.dry_run else "真实训练") + " · 导出数据集",
         )
         return result, (run, prepare, questions)
+
+    @router.post("/preview")
+    def preview(pid: str, body: Export):
+        result, _ = check(
+            pid, Plan(**body.model_dump(), dry_run=True), uuid4().hex, True
+        )
+        return result
+
+    @router.post("/export")
+    def export(pid: str, body: Export):
+        with catalog.writer():
+            result, write = check(
+                pid, Plan(**body.model_dump(), dry_run=True), uuid4().hex, True
+            )
+            result["exported"] = False
+            if write:
+                try:
+                    result["commands"] = write()
+                    result["exported"] = True
+                except (OSError, ValueError):
+                    result["checks"].append(
+                        dict(
+                            key="output",
+                            level="error",
+                            message="导出未完成，请检查目录空间与源图，清理本次输出目录后重试",
+                        )
+                    )
+            return result
 
     @router.post("/preflight")
     def preflight(pid: str, body: Plan):

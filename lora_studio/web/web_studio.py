@@ -40,11 +40,24 @@ class Entry(BaseModel):
 
 
 class ModelEntry(Entry):
+    architecture: str
+    engine_ref: dict
+    capabilities: dict
+    dry_run_available: bool
+    caption_advice: str
+    memory: dict
+    exports: list[str]
+    dependencies: list[str]
     status: str
     resolutions: tuple[int, ...]
     caption_modes: tuple[str, ...]
     defaults: dict
     fields: list[dict]
+
+
+class ModelList(BaseModel):
+    items: list[ModelEntry]
+    errors: list[str]
 
 
 def create_app(
@@ -53,12 +66,14 @@ def create_app(
     allow_dry_run: bool = False,
     projects: Path = ROOT / "projects",
     hardware_mock: str | None = None,
+    profile_dir: Path | None = None,
     models: ModelRegistry | None = None,
     tasks: TaskTypeRegistry | None = None,
 ):
-    models = models if models is not None else builtin_models()
+    models = models if models is not None else builtin_models(profile_dir)
     tasks = tasks if tasks is not None else builtin_tasks()
     training = Runs(allow_dry_run)
+    training.hardware_mock = hardware_mock
 
     @asynccontextmanager
     async def lifespan(app):
@@ -76,10 +91,15 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/api/registry/models")
-    def model_list() -> dict[str, list[ModelEntry]]:
+    def model_list() -> ModelList:
+        from .models import describe
+
         return {
+            "errors": models.errors,
             "items": [
                 ModelEntry(
+                    **describe(m),
+                    dry_run_available=allow_dry_run,
                     id=m.id,
                     fields=fields(m),
                     name=m.name,
@@ -89,8 +109,14 @@ def create_app(
                     defaults=m.adapter.defaults() if m.adapter is not None else {},
                 )
                 for m in models
-            ]
+            ],
         }
+
+    @app.get("/api/registry/profile-schema")
+    def profile_schema():
+        from .models.extensions import Extension
+
+        return Extension.model_json_schema()
 
     @app.get("/api/registry/task-types")
     def task_list() -> dict[str, list[TaskTypeProfile]]:

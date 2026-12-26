@@ -1,16 +1,30 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { endpoint, Problem, request, type Project } from '../projects'
-import { active, type Params, type Report, type Resume, type Run, type Snapshot } from './model'
+import { endpoint, Problem, request, type Profile, type Project } from '../projects'
+import {
+  active,
+  type PackageResult,
+  type Params,
+  type Report,
+  type Resume,
+  type Run,
+  type Snapshot,
+} from './model'
 
 export type TrainingState = ReturnType<typeof useTraining>
 export function useTraining(
   p: Project | undefined,
   visible: boolean,
   accept: (next: Project) => void,
+  model?: Profile,
 ) {
   const [snapshot, set] = useState<Snapshot>()
   const [draft, write] = useState<Params>({})
-  const [dry, simulate] = useState(false)
+  const [undo, remember] = useState<Params>()
+  const [simulation, simulate] = useState(false)
+  const canTrain = model?.capabilities?.train ?? model?.status === 'executable'
+  const canDry = !!snapshot?.dry_run_available && (model?.capabilities?.dry_run ?? canTrain)
+  const dry = canDry && (!canTrain || simulation)
+  const [bundle, display] = useState<PackageResult>()
   const [resume, from] = useState<Resume>()
   const [report, check] = useState<Report>()
   const [ack, agree] = useState(false)
@@ -29,16 +43,24 @@ export function useTraining(
   const changed = Object.keys(draft).length > 0 || !!resume
   const values = { ...snapshot?.params, ...draft }
   function invalidate() {
+    display(undefined)
     check(undefined)
     agree(false)
   }
   function reset() {
+    remember(undefined)
     write({})
     from(undefined)
     simulate(false)
     invalidate()
   }
   function edit(patch: Params) {
+    // Later edits win. Undo can still restore the other recommended fields.
+    remember((old) => {
+      if (!old) return
+      const rest = Object.entries(old).filter(([k]) => !Object.hasOwn(patch, k))
+      return rest.length ? Object.fromEntries(rest) : undefined
+    })
     invalidate()
     write((old) => {
       const next = { ...old, ...patch }
@@ -48,7 +70,13 @@ export function useTraining(
       return next
     })
   }
+  function applyRecommendation(patch: Params) {
+    const previous = Object.fromEntries(Object.keys(patch).map((k) => [k, values[k]]))
+    edit(patch)
+    remember(previous)
+  }
   function prepare(r: Run, step: number) {
+    remember(undefined)
     invalidate()
     from({ run_id: r.run_id, step })
     simulate(r.dry_run)
@@ -111,6 +139,7 @@ export function useTraining(
       reading.current = false
     }
   }, [path, p?.base_model])
+  useLayoutEffect(() => remember(undefined), [p?.version])
   useEffect(() => {
     if (!p) return
     invalidate()
@@ -136,7 +165,7 @@ export function useTraining(
   }, [path, visible, running, offline])
 
   async function submit(
-    action: 'preflight' | 'start' | 'resume' | 'stop' | 'model',
+    action: 'preflight' | 'start' | 'resume' | 'stop' | 'model' | 'preview' | 'export',
     body: unknown,
   ) {
     if (!p || lock.current || offline || stale) return
@@ -158,6 +187,12 @@ export function useTraining(
         reset()
         set(undefined)
         accept(latest)
+      } else if (action === 'preview' || action === 'export') {
+        const result = await request<PackageResult>(url + '/' + action, body)
+        if (id !== serial.current) return
+        if (result.version !== p.version) throw new Problem('stale_version')
+        if (!Array.isArray(result.checks)) throw Error()
+        display(result)
       } else if (action === 'preflight') {
         const result = await request<Report>(url + '/preflight', body)
         if (id !== serial.current) return
@@ -194,7 +229,12 @@ export function useTraining(
               ? '已有任务运行中，请等待任务结束。'
               : '操作未通过，请核对参数、目录与断点后重新预检。',
         )
-      else fail('尚未确认操作结果，请核对最新运行记录。')
+      else
+        fail(
+          action === 'export'
+            ? '导出结果未确认，请先检查输出目录，避免重复导出。'
+            : '尚未确认操作结果，请核对最新运行记录。',
+        )
     } finally {
       if (id === serial.current) {
         lock.current = false
@@ -211,6 +251,14 @@ export function useTraining(
     !report.checks.some((c) => c.level === 'error' || (c.level === 'warning' && !ack))
   return {
     snapshot,
+    applyRecommendation,
+    undoRecommendation: undo ? () => edit(undo) : undefined,
+    canDry,
+    canTrain,
+    bundle,
+    dismiss: () => display(undefined),
+    pack: (action: 'preview' | 'export', params: Params) =>
+      submit(action, { version: snapshot?.version, params }),
     run,
     running,
     changed,
@@ -238,6 +286,7 @@ export function useTraining(
     },
     model: (model: string) => submit('model', model),
     preflight: (params: Params) =>
+      (canTrain || canDry) &&
       submit('preflight', { version: p?.version, params, dry_run: dry, resume }),
     start: () => {
       if (guarded && !running && !locked)

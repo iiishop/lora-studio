@@ -56,6 +56,14 @@ export type Snapshot = {
   dry_run_available: boolean
   params: Params
   recommended: Params
+  recommendation?: {
+    count: number
+    epochs: number | null
+    level: 'trial' | 'avoid' | 'unknown'
+    budget_mib: number | null
+    reasons: string[]
+    mock: boolean
+  } | null
   sources: number
   included: number
   excluded: number
@@ -114,4 +122,13 @@ export function parse(fields: Field[], values: Params) {
     }
   }
   return { params, errors }
+}
+
+export type PackageResult = Pick<
+  Report,
+  'version' | 'checks' | 'output_dir' | 'included' | 'excluded'
+> & {
+  preview?: Record<string, string | string[] | string[][]>
+  exported?: boolean
+  commands?: string[][]
 }

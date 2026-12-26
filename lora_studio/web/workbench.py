@@ -47,6 +47,7 @@ class Registry(Generic[Profile]):
     profile_type: type[Profile]
 
     def __init__(self, *profiles: Profile):
+        self.errors: list[str] = []
         self._entries: dict[str, Profile] = {}
         for profile in profiles:
             self.register(profile)
@@ -97,17 +98,32 @@ class MossAdapter:
         return core.prepare(run, items, config)
 
 
-def builtin_models() -> ModelRegistry:
-    return ModelRegistry(
+def builtin_models(directory=None) -> ModelRegistry:
+    from .models import RECIPES, Adapter
+    from .models.extensions import load
+
+    def profile(r):
+        return ModelProfile(
+            r.id,
+            r.name,
+            tuple(range(512, 1537, 64)),
+            tuple(core.CAP_FIELDS),
+            Adapter(r),
+            r.vram,
+        )
+
+    registry = ModelRegistry(
         ModelProfile(
-            "moss", "MOSS", tuple(range(256, 1537, 16)), (*core.CAP_FIELDS, "混合"), MossAdapter()
+            "moss",
+            "MOSS",
+            tuple(range(256, 1537, 16)),
+            (*core.CAP_FIELDS, "混合"),
+            MossAdapter(),
         ),
-        ModelProfile("krea2", "KREA2", vram_mib=16384),
-        ModelProfile("sdxl", "SDXL", vram_mib=8192),
-        ModelProfile("anima", "Anima", vram_mib=12288),
-        ModelProfile("pony", "Pony", vram_mib=8192),
-        ModelProfile("qwen", "Qwen", vram_mib=16384),
+        *(profile(r) for r in RECIPES),
     )
+    load(directory, registry, profile)
+    return registry
 
 
 def builtin_tasks() -> TaskTypeRegistry:

@@ -148,7 +148,7 @@ export function Workbench(registry: Registry) {
   const waiting = p?.items.filter((x) => !x.excluded && !x.crop_id).length ?? 0
   const labeling = !!p && (stage === 3 || stage === 4)
   const framing = stage === 2 && p && p.items.length > 0
-  const training = useTraining(p, stage === 5, project)
+  const training = useTraining(p, stage === 5, project, model)
   const hardware = useHardware(p, model, training)
   const [leaveTraining, askExit] = useState(false)
   const [discardTraining, askSwitch] = useState(false)
