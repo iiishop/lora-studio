@@ -1,4 +1,5 @@
 main.labels-main {
+  container-type: inline-size;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -253,6 +254,22 @@ main.labels-main {
 }
 .editing .row:last-child {
   margin-bottom: 0;
+}
+/* The two sidebars need 29rem even when only the root font grows. */
+@container (max-width: 46rem) {
+  .labels-grid {
+    display: block;
+    flex: none;
+  }
+  .labels-grid .label-list {
+    max-height: 15rem;
+  }
+  .labels-grid .filter-list {
+    max-height: 24rem;
+  }
+  .editing .proof {
+    height: 40vh;
+  }
 }
 @media (max-width: 59.99rem), (max-height: 29.99rem) {
   main.labels-main,

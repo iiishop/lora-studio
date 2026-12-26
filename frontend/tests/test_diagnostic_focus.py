@@ -8,10 +8,10 @@ import pytest
 import requests
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
-
-from lora_studio.web.web_studio import create_app, serve
 from test_web_crops import crop, put
 from test_web_projects import create, ok, scan
+
+from lora_studio.web.web_studio import create_app, serve
 
 
 @pytest.fixture(scope="module")
@@ -60,13 +60,17 @@ VISIBLE = """el => {
 
 @pytest.mark.parametrize("width,height", [(540, 340), (640, 380), (720, 450)])
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_keyboard_repair(workspace, width, height, motion):
+@pytest.mark.parametrize("large_font", [False, True], ids=["zoom", "large-font"])
+def test_keyboard_repair(workspace, width, height, motion, large_font):
     browser, host = workspace
     page = browser.new_page(reduced_motion=motion, device_scale_factor=2)
     page.goto(host)
     page.get_by_text("Demo", exact=True).click()
     page.get_by_role("button", name="数据集体检").click()
     page.locator(".finding").first.wait_for()
+    if large_font:
+        width, height = width * 2, height * 2
+        page.add_style_tag(content="html { font-size: 32px !important }")
     page.set_viewport_size({"width": width, "height": height})
     press = page.keyboard.press
     compare = page.get_by_text("并排对比").first
@@ -82,7 +86,9 @@ def test_keyboard_repair(workspace, width, height, motion):
             if not box.evaluate(VISIBLE):
                 hidden.append((key, n))
             press("Space")
-            expect(page.locator(".compare-impact")).to_contain_text("将排除 1 项，保留 3 项")
+            expect(page.locator(".compare-impact")).to_contain_text(
+                "将排除 1 项，保留 3 项"
+            )
             expect(box).to_be_checked()
             if not box.evaluate(VISIBLE):
                 hidden.append((key, n, "checked"))
@@ -96,5 +102,8 @@ def test_keyboard_repair(workspace, width, height, motion):
     page.get_by_text("修复首项").press("Enter")
     editor = page.get_by_label("中档正文")
     expect(editor).to_be_focused()
+    assert editor.evaluate(
+        "el => el.clientWidth >= 12 * parseFloat(getComputedStyle(el).fontSize)"
+    )
     assert editor.evaluate(VISIBLE)
     page.close()
