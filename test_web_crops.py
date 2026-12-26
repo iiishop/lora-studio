@@ -1,0 +1,255 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from uuid import uuid4
+
+import requests
+from PIL import Image
+
+from test_web_projects import change, create, ok, scan, write
+
+pytest_plugins = ["test_web_projects"]
+
+
+def setup_frame(api, tmp_path, legacy=False):
+    path = tmp_path / "source/view.png"
+    path.parent.mkdir()
+    im = Image.new("RGB", (40, 80), "red")
+    im.paste("blue", (0, 0, 40, 40))
+    exif = Image.Exif()
+    exif[274] = 6
+    im.save(path, exif=exif)
+    folder = tmp_path / "demo"
+    p = ok(scan(api, ok(create(api, folder)), path.parent))["project"]
+    if legacy:
+        file = folder / "project.json"
+        data = json.loads(file.read_bytes())
+        row = data["items"][0]
+        row.update(caption="reviewed", outfit="summer")
+        for key in list(row):
+            if key.startswith("web_"):
+                del row[key]
+        file.write_text(json.dumps(data))
+        p = ok(requests.get(api + "/" + p["id"]))
+    src = f"/{p['id']}/sources/{p['items'][0]['source_id']}"
+    return src, path, ok(requests.get(api + src))
+
+
+def crop(x=0):
+    return {
+        "crop_id": str(uuid4()),
+        "box": [x, 0, x + 0.5, 1],
+        "ratio": "原比例",
+        "res": 256,
+    }
+
+
+def put(api, src, frame, crops, **extra):
+    return write(
+        api,
+        dict(
+            version=frame["version"],
+            source_version=frame["source_version"],
+            crops=crops,
+            **extra,
+        ),
+        src + "/crops",
+        "PUT",
+    )
+
+
+def sample(api, src, c, target="vision"):
+    return requests.get(
+        api + src.split("/sources")[0] + "/crops/" + c["crop_id"] + "/image",
+        params={"target": target, "crop_version": c["crop_version"]},
+    )
+
+
+def test_order_pixels_reopen_and_delete(api, tmp_path):
+    import studio
+
+    src, path, frame = setup_frame(api, tmp_path)
+    before = path.read_bytes()
+    assert not frame["crops"] and (frame["width"], frame["height"]) == (80, 40)
+    a, b = crop(), crop(0.5)
+    saved = ok(put(api, src, frame, [a, b]))
+    assert put(api, src, frame, []).status_code == 409
+    frame = saved["frame"]
+    first, second = frame["crops"]
+    for c, color in [(first, (255, 0, 0)), (second, (0, 0, 255))]:
+        for target in ("train", "blip", "vision"):
+            response = sample(api, src, c, target)
+            assert response.headers["Cache-Control"] == "no-store"
+            im = Image.open(BytesIO(response.content))
+            assert im.size == ((1024,) * 2 if target == "vision" else (256,) * 2)
+            assert im.getcolors() == [(im.width * im.height, color)]
+    assert sample(api, src, first, "other").status_code == 422
+    frame = ok(put(api, src, frame, [b, a]))["frame"]
+    assert frame["crops"] == [second, first]
+    w = studio.Studio(tmp_path / "tk")
+    try:
+
+        def roundtrip():
+            w.load(tmp_path / "demo/project.json")
+            w.update()
+            w.persist()
+            return ok(requests.get(api + src))
+
+        frame = roundtrip()
+        assert frame["crops"] == [second, first]
+        assert not ok(put(api, src, frame, []))["frame"]["crops"]
+        assert not roundtrip()["crops"]
+        assert sample(api, src, first).status_code == 404
+    finally:
+        w.destroy()
+    assert path.read_bytes() == before
+
+
+def test_legacy_choice_and_copy(api, tmp_path):
+    src, _, frame = setup_frame(api, tmp_path, True)
+    (old,) = frame["crops"]
+    assert old["legacy_full"] and old["has_results"]
+    original = {k: old[k] for k in crop()}
+    new = dict(crop(), from_id=old["crop_id"])
+    assert put(api, src, frame, [new]).status_code == 422
+    assert put(api, src, frame, [new], legacy_action="replace").status_code == 422
+    saved = ok(put(api, src, frame, [original, new], legacy_action="keep"))
+    a, b = saved["project"]["items"]
+    assert a["legacy_full"] and a["has_results"] and not b["has_results"]
+    assert b["word"] == "summer"
+    saved = ok(
+        put(
+            api,
+            src,
+            saved["frame"],
+            [new],
+            legacy_action="replace",
+            confirm_delete=True,
+        )
+    )
+    assert len(saved["frame"]["crops"]) == 1
+
+
+def test_stale_excluded_and_invalid(api, tmp_path):
+    src, path, f = setup_frame(api, tmp_path)
+    c = crop()
+    for bad in [
+        {"box": [0, 0, 0, 1]},
+        {"box": [-1, 0, 1, 1]},
+        {"res": 257},
+        {"path": str(path)},
+    ]:
+        assert put(api, src, f, [c | bad]).status_code == 422
+    assert put(api, src, f, [c, c]).status_code == 422
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: put(api, src, f, [c]), range(2)))
+    assert sorted(r.status_code for r in results) == [200, 409]
+    f = ok(requests.get(api + src))
+    (old,) = f["crops"]
+    saved = ok(put(api, src, f, [dict(c, box=[0, 0, 1, 1], ratio="1:1")]))
+    (new,) = saved["frame"]["crops"]
+    assert new["effective_box"] == [0.25, 0, 0.75, 1]
+    assert sample(api, src, old).status_code == 409
+    ok(change(api, saved["project"], items=[{"id": new["item_id"], "excluded": True}]))
+    assert sample(api, src, new).status_code == 409
+    path.write_bytes(path.read_bytes() + b"x")
+    assert (
+        requests.get(
+            api + src + "/image", params={"source_version": f["source_version"]}
+        ).status_code
+        == 409
+    )
+    original = path.rename(tmp_path / "other.png")
+    path.symlink_to(original)
+    assert requests.get(api + src + "/thumbnail").status_code == 404
+
+
+def test_real_window_event_does_not_run_script_on_ui_thread(monkeypatch):
+    import threading
+
+    import webview
+    from webview.window import Window
+
+    from web_studio import desktop
+
+    url = "http://127.0.0.1:8888"
+    window = Window("main", "Test", url)
+    monkeypatch.setattr(webview, "create_window", lambda *a, **kw: window)
+    monkeypatch.setattr(webview, "start", lambda: None)
+    monkeypatch.setattr(window, "get_current_url", lambda: url + "/")
+    called = threading.Event()
+    threads = []
+
+    def script(js):
+        threads.append(threading.current_thread())
+        called.set()
+
+    monkeypatch.setattr(window, "run_js", script)
+    desktop(url)
+    window._functions["enable_close_guard"]()
+    assert window.events.closing.set()
+    assert called.wait(2)
+    assert threads[0] is not threading.current_thread()
+
+
+def test_source_scope_and_stale_files(api, tmp_path):
+    src, path, f = setup_frame(api, tmp_path)
+    res = requests.get(
+        api + src + "/image", params={"source_version": f["source_version"]}
+    )
+    assert Image.open(BytesIO(res.content)).size == (80, 40)
+    thumb = requests.get(api + src + "/thumbnail")
+    assert thumb.headers["content-type"] == "image/jpeg"
+    assert requests.get(api + src + "/%2e%2e%2fother/thumbnail").status_code == 404
+    c = crop()
+    result = ok(put(api, src, f, [c]))
+    (first,) = result["frame"]["crops"]
+    path.write_bytes(path.read_bytes() + b"changed")
+    assert sample(api, src, first).status_code == 409
+    assert put(api, src, result["frame"], []).status_code == 409
+    path.unlink()
+    assert sample(api, src, first).status_code == 404
+
+
+def test_same_filename_different_sources_and_final_pixels(api, tmp_path):
+    src, path, f = setup_frame(api, tmp_path)
+    other = path.parent / "other" / path.name
+    other.parent.mkdir()
+    Image.new("RGB", (80, 40), "yellow").save(other)
+    p = ok(requests.get(api + src.split("/sources")[0]))
+    p = ok(scan(api, p, path.parent))["project"]
+    a, b = p["items"]
+    assert a["source_id"] != b["source_id"]
+    f = ok(requests.get(api + src))
+    c = dict(crop(), box=[0, 0, 1, 1], ratio="1:1")
+    saved = ok(put(api, src, f, [c]))
+    (first,) = saved["frame"]["crops"]
+    assert saved["project"]["items"][1] == b
+    second = f"/{p['id']}/sources/{b['source_id']}"
+    assert put(api, second, ok(requests.get(api + second)), [c]).status_code == 422
+    expected = Image.new("RGB", (40, 40), "red")
+    expected.paste("blue", (20, 0, 40, 40))
+    for target, side in [("vision", 1024), ("train", 256)]:
+        im = Image.open(BytesIO(sample(api, src, first, target).content))
+        assert (
+            im.tobytes()
+            == expected.resize((side, side), Image.Resampling.LANCZOS).tobytes()
+        )
+    saved = ok(put(api, src, saved["frame"], [dict(c, res=768)]))
+    assert sample(api, src, first).status_code == 409
+    assert saved["frame"]["crops"][0]["train"] == [768, 768]
+
+
+def test_tk_copied_rows_keep_distinct_identity(api, tmp_path):
+    src, _, f = setup_frame(api, tmp_path)
+    saved = ok(put(api, src, f, [crop()]))
+    file = tmp_path / "demo/project.json"
+    data = json.loads(file.read_bytes())
+    (row,) = data["items"]
+    data["items"].append(dict(row, region=[40, 0, 80, 40]))
+    file.write_text(json.dumps(data))
+    f = ok(requests.get(api + src))
+    a, b = f["crops"]
+    assert a == saved["frame"]["crops"][0]
+    assert a["crop_id"] != b["crop_id"]
+    assert sample(api, src, b).status_code == 200
