@@ -221,6 +221,24 @@ def sample(rows, cfg, crop_id, crop_version, target: Target):
     raise HTTPException(404, "crop_not_found")
 
 
+def assignment(row):
+    # Copies and undo may inherit group membership, never labels or row identity.
+    return {
+        k: deepcopy(row[k])
+        for k in (
+            "outfit",
+            "parts",
+            "web_root",
+            "web_word",
+            "web_parts",
+            "web_shared",
+            "web_manual",
+            "web_excluded",
+        )
+        if k in row
+    }
+
+
 def replace(data, rows, group, body, size):
     old = {identity(aid, row)["crop_id"]: row for aid, row in group.items()}
     ids = {c.crop_id for c in body.crops}
@@ -243,6 +261,15 @@ def replace(data, rows, group, body, size):
         raise HTTPException(422, "confirm_delete_required")
 
     base = next(iter(group.values()))
+    # Tk preserves workflow across saves. Keep undo metadata in the same atomic
+    # commit as the rows, scoped to the registered source within this project.
+    meta = data["config"].setdefault("workflow", {}).setdefault("workbench", {})
+    deleted = meta.setdefault("deleted_crops", {})
+    source = source_id("", base)
+    for key, previous_row in old.items():
+        if key and key not in ids:
+            deleted[key] = {"source": source, "assignment": assignment(previous_row)}
+
     result = []
     for n, c in enumerate(body.crops, 1):
         if c.ratio not in core.RATIOS:
@@ -251,28 +278,20 @@ def replace(data, rows, group, body, size):
         existing = old.get(c.crop_id)
         if existing is not None:
             row = deepcopy(existing)
+        elif c.crop_id in deleted:
+            saved = deleted.pop(c.crop_id)
+            if saved["source"] != source:
+                raise HTTPException(422, "invalid_crop_id")
+            row = assignment(saved["assignment"])
+            row.update(path=base["path"], web_id=uuid4().hex, caption="")
         elif not result and None in old and not c.from_id:
             row = deepcopy(old[None])
         else:
             if c.from_id and c.from_id not in old:
                 raise HTTPException(422, "invalid_origin_crop")
             parent = old[c.from_id] if c.from_id else base
-            row = {
-                k: deepcopy(parent[k])
-                for k in (
-                    "path",
-                    "outfit",
-                    "parts",
-                    "web_root",
-                    "web_word",
-                    "web_parts",
-                    "web_shared",
-                    "web_manual",
-                    "web_excluded",
-                )
-                if k in parent
-            }
-            row.update(web_id=uuid4().hex, caption="")
+            row = assignment(parent)
+            row.update(path=parent["path"], web_id=uuid4().hex, caption="")
         previous = row.get("region", [0, 0, *size])
         if (
             existing is None
