@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 
 // Production CSS may shorten 240ms to .24s. Web Animations only takes milliseconds.
-export function durationMs(css: CSSStyleDeclaration, token: '--panel' | '--swap') {
+export function durationMs(css: CSSStyleDeclaration, token: '--panel' | '--swap' | '--fast') {
   const value = css.getPropertyValue(token).trim().toLowerCase()
   const ms = value.endsWith('ms')
     ? Number(value.slice(0, -2))
@@ -90,12 +90,47 @@ export function useIndicator(value: string) {
   return ref
 }
 export function Count({ n }: { n: number }) {
+  const root = useRef<HTMLSpanElement>(null)
+  const last = useRef<{ n: number; time: number }>({ n, time: -Infinity })
+  useLayoutEffect(() => {
+    const el = root.current!
+    const time = performance.now()
+    const prev = last.current
+    last.current = { n, time }
+    if (n === prev.n || time - prev.time < 180 || document.body.dataset.keyboard || !el.animate)
+      return
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (media.matches) return
+    const css = getComputedStyle(el)
+    const digits = String(prev.n).split('').reverse()
+    const animations: Animation[] = []
+    Array.from(el.children)
+      .reverse()
+      .forEach((digit, i) => {
+        if (digits[i] === digit.textContent || digit.textContent === '.') return
+        animations.push(
+          digit.animate(
+            [
+              { transform: 'translateY(' + (n > prev.n ? 100 : -100) + '%)' },
+              { transform: 'none' },
+            ],
+            { duration: durationMs(css, '--swap'), easing: css.getPropertyValue('--out') },
+          ),
+        )
+      })
+    const stop = () => animations.forEach((a) => a.cancel())
+    media.addEventListener('change', stop)
+    return () => {
+      stop()
+      media.removeEventListener('change', stop)
+    }
+  }, [n])
   return (
-    <span className="digits" aria-label={String(n)}>
+    <span ref={root} className="digits" aria-label={String(n)}>
       {String(n)
         .split('')
         .map((digit, i, all) => (
-          <i aria-hidden key={all.length - i + '-' + digit}>
+          <i aria-hidden key={all.length - i}>
             {digit}
           </i>
         ))}

@@ -151,3 +151,10 @@ export function Defaults({
     </details>
   )
 }
+
+export function GroupMark({ id }: { id?: string | null }) {
+  const shared = !id || id === 'shared'
+  let index = 0
+  for (const c of id ?? '') index = (31 * index + c.charCodeAt(0)) >>> 0
+  return <i aria-hidden className="group-mark" data-tone={shared ? 'shared' : index % 3} />
+}

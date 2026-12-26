@@ -477,3 +477,13 @@
     padding-inline: 5px;
   }
 }
+.art-layer {
+  position:absolute;
+  inset:0;
+  transform-origin:0 0;
+  pointer-events:none;
+}
+.art-layer .region :is(i,span) {
+  scale:var(--inverse,1);
+}
+.art-layer .region span {transform-origin:0 0}

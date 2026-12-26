@@ -1,3 +1,4 @@
+import { Shortcuts } from './Shortcuts'
 import { Diagnostics } from './health/Diagnostics'
 import { HardwareButton, HardwareContext, useHardware } from './health/Hardware'
 import { Training, ExitTraining } from './training/Training'
@@ -128,6 +129,17 @@ export function Workbench(registry: Registry) {
     [creating, touch] = useState(false)
   const [small, collapse] = useState(false),
     [menu, expand] = useState(false)
+  const [single, setSingle] = useState(true)
+  const [scan, scanned] = useState<{ id: string; version: string; errors: number }>()
+  const issues = scan && scan.id === p?.id && scan.version === p?.version ? scan.errors : 0
+  const [summary, summarize] = useState<{
+    id: string
+    version: string
+    missing: number
+    conflicts: number
+  }>()
+  const labels =
+    summary && summary.id === p?.id && summary.version === p?.version ? summary : undefined
   const gate = useRef<Gate | null>(null)
   const [cropStatus, cropState] = useState('')
   const [labelBusy, setLabelBusy] = useState(false)
@@ -249,11 +261,15 @@ export function Workbench(registry: Registry) {
   }, [dirty, creating, busy, framing, labeling, trainPending])
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (e.key === 'Escape') expand(false)
+      if (e.defaultPrevented || e.isComposing || e.altKey) return
+      if (e.key === 'Escape' && menu && !document.querySelector('dialog[open]')) {
+        expand(false)
+        railOrigin.current?.focus()
+      }
       if (e.isComposing || !(e.ctrlKey || e.metaKey)) return
       if (e.key.toLowerCase() === 's') {
         e.preventDefault()
-        if (document.querySelector('dialog[open]')) return
+        if (e.repeat || document.querySelector('dialog[open]')) return
         if (gate.current) gate.current.flush()
         else if (dirty && !locked && !invalid) save()
       }
@@ -312,7 +328,7 @@ export function Workbench(registry: Registry) {
   }, [])
   function go(n: number) {
     interacted.current = true
-    if (training.busy) return
+    if (training.busy || lock.current) return
     if (n >= 2 && n <= 6 && dirty) {
       guard({ kind: 'frame', value: String(n) })
       return
@@ -343,6 +359,8 @@ export function Workbench(registry: Registry) {
     setLabelBusy(false)
     if (n > 2 && stage <= 2) last.current = stage
     step(n)
+    if (document.body.dataset.keyboard)
+      queueMicrotask(() => shell.current?.querySelector('main')?.focus())
     expand(false)
   }
   function close() {
@@ -355,7 +373,7 @@ export function Workbench(registry: Registry) {
   function accept(target: Project, note: string) {
     if (!views.current.has(target.id)) views.current.set(target.id, {})
     project(target)
-    go(target.trigger ? 1 : 0)
+    navigate(target.trigger ? 1 : 0)
     draft({})
     receipt(undefined)
     block(undefined)
@@ -492,16 +510,15 @@ export function Workbench(registry: Registry) {
       else accept(result, '已读取最新版本，请核对素材')
     })
   }
+  const railOrigin = useRef<HTMLElement | null>(null)
   function rail() {
+    if (!menu) railOrigin.current = document.activeElement as HTMLElement
     if (window.matchMedia('(max-width:73.99rem),(max-height:29.99rem)').matches) {
       expand(!menu)
       return
     }
     const el = shell.current!.querySelector('main')!
-    if (stage === 2) {
-      collapse(!small)
-      return
-    }
+    if (el.querySelector('.region.moving')) return
     const parts = Array.from(el.children).filter((node) => node.tagName !== 'ASIDE')
     const before = parts[0]?.getBoundingClientRect().left ?? 0
     const selected = el.querySelector('[data-active=true]')
@@ -607,6 +624,7 @@ export function Workbench(registry: Registry) {
         )
       ) : stage === 6 && p ? (
         <Diagnostics
+          summary={scanned}
           p={p}
           busy={locked}
           accept={project}
@@ -655,10 +673,11 @@ export function Workbench(registry: Registry) {
           }
         />
       ) : stage === 5 && p ? (
-        <Training {...{ p, models, go }} t={training} />
+        <Training view={views.current.get(p.id)!} {...{ p, models, go }} t={training} />
       ) : labeling && p ? (
         <Labels
           p={p}
+          summarize={summarize}
           accept={project}
           view={views.current.get(p.id)!}
           gate={gate}
@@ -704,6 +723,7 @@ export function Workbench(registry: Registry) {
           )}
           <Materials
             key={p.id}
+            health={() => go(6)}
             p={p}
             d={d}
             view={views.current.get(p.id)!}
@@ -729,6 +749,7 @@ export function Workbench(registry: Registry) {
   const workspace = (
     <div
       ref={shell}
+      data-single={single ? 'on' : 'off'}
       className={
         'shell' +
         (small ? ' compact' : '') +
@@ -770,11 +791,27 @@ export function Workbench(registry: Registry) {
             {mode(training.run.dry_run)} · {training.run.step} 步
           </button>
         )}
+        <Shortcuts
+          stage={stage}
+          go={(n) => {
+            if (!locked) go(n)
+          }}
+          enabled={single}
+          toggle={setSingle}
+        />
         <HardwareButton p={p} model={model} t={training} />
         <small className={unsaved || conflict || cropStatus ? 'warn' : 'ok'}>
           {cropStatus ||
             progress ||
-            (conflict ? '待核对' : unsaved ? '未保存' : p ? '已保存' : '本地服务已连接')}
+            (conflict
+              ? '待核对'
+              : training.changed
+                ? '训练草稿未保存'
+                : unsaved
+                  ? '未保存'
+                  : p
+                    ? '已保存'
+                    : '本地服务已连接')}
         </small>
       </header>
       <nav aria-label="工作流程">
@@ -803,12 +840,21 @@ export function Workbench(registry: Registry) {
                       : '待导入'
                   : i < 5
                     ? ready
-                      ? ready + ' 选区'
+                      ? labels
+                        ? i === 3
+                          ? labels.conflicts + ' 个冲突'
+                          : labels.missing + ' 框待补'
+                        : '待核对'
                       : '待裁切'
                     : training.running
                       ? '运行中'
                       : p
-                        ? '配置与记录'
+                        ? training.snapshot?.version !== p.version || training.offline
+                          ? '待核对'
+                          : training.run?.status === 'stopped' &&
+                              training.run.checkpoints.some((c) => c.resumable)
+                            ? '可载入断点'
+                            : '需预检'
                         : '待打开'
           return (
             <button
@@ -845,7 +891,7 @@ export function Workbench(registry: Registry) {
             </div>
             <span>
               <b>数据集体检</b>
-              <small>画质、重复与标注</small>
+              <small>{issues ? issues + ' 个错误' : '画质、重复与标注'}</small>
             </span>
           </button>
         )}
@@ -931,17 +977,41 @@ export function Workbench(registry: Registry) {
               已就绪 {ready} 个选区 · {waiting} 张待确认
             </span>
             <button onClick={() => go(1)}>回素材核对</button>
-            <button onClick={() => go(3)}>去准备打标</button>
+            {!!waiting && (
+              <button className="primary" onClick={() => gate.current?.pendingFrame?.()}>
+                还有 {waiting} 张待确认
+              </button>
+            )}
+            <button className={waiting ? '' : 'primary'} onClick={() => go(3)}>
+              去准备打标
+            </button>
           </>
         ) : p ? (
           <>
             <Check />
-            已保存 · {count} 项参与
-            {stage === 1 && p.items.length > 0 && (
-              <button className="primary" disabled={locked} onClick={() => go(2)}>
-                去裁切
-                <ArrowRight />
+            素材已保存 · {count} 项参与
+            {training.changed && (
+              <button
+                onClick={() => {
+                  go(5)
+                  training.select(0)
+                }}
+              >
+                去训练预检
               </button>
+            )}
+            {stage === 1 && p.items.length > 0 && (
+              <>
+                {!!issues && (
+                  <button className="primary" disabled={locked} onClick={() => go(6)}>
+                    查看首个错误 · {issues}
+                  </button>
+                )}
+                <button className={issues ? '' : 'primary'} disabled={locked} onClick={() => go(2)}>
+                  去裁切
+                  <ArrowRight />
+                </button>
+              </>
             )}
           </>
         ) : (

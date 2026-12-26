@@ -1,3 +1,4 @@
+import { GroupMark } from '../common'
 import { useEffect, useState, useRef, useLayoutEffect, useMemo } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
 import { Defaults } from '../common'
@@ -59,12 +60,20 @@ function initial(all: Option[]) {
     key: first?.samples[0] ? topic(first.samples[0]) : '',
   }
 }
+export type Comparison = {
+  selection: ReturnType<typeof initial>
+  sync: boolean
+  last: number
+  views: View[]
+}
 export function Compare({
+  memory,
   runs,
   resume,
   locked,
   refresh,
 }: {
+  memory?: import('../Materials').View
   runs: Run[]
   resume: (r: Run, step: number) => void
   locked: boolean
@@ -72,11 +81,18 @@ export function Compare({
 }) {
   const all = useMemo(() => options(runs), [runs])
   const legacy = runs.some((r) => r.checkpoints.some((cp) => cp.samples.some(ambiguous)))
-  const [selection, choose] = useState<ReturnType<typeof initial>>()
+  const [selection, choose] = useState<ReturnType<typeof initial> | undefined>(
+    memory?.comparison?.selection,
+  )
   const { ids, key } = selection ?? initial(all)
-  const [sync, link] = useState(true),
-    [last, touch] = useState(0),
-    [views, set] = useState([fit, fit])
+  const [sync, link] = useState(memory?.comparison?.sync ?? true),
+    [last, touch] = useState(memory?.comparison?.last ?? 0),
+    [views, set] = useState(memory?.comparison?.views ?? [fit, fit])
+  useLayoutEffect(() => {
+    if (memory && (selection || key))
+      memory.comparison = { selection: { ids, key }, sync, last, views }
+    if (!selection && key) choose({ ids, key })
+  }, [memory, selection, key, ids, sync, last, views])
   const [large, expand] = useState<number>()
   const [retry, increment] = useState(0)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
@@ -126,7 +142,12 @@ export function Compare({
   }
   useEffect(() => {
     function esc(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !e.isComposing && !document.querySelector('dialog[open]'))
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        !document.querySelector('dialog[open]')
+      )
         expand(undefined)
     }
     window.addEventListener('keydown', esc)
@@ -145,7 +166,9 @@ export function Compare({
           value={key}
           onChange={(e) => question(e.target.value)}
         >
-          {!topics.has(key) && <option value={key}>选择固定题目</option>}
+          {!topics.has(key) && (
+            <option value={key}>{key ? '题目已不可用，请改选' : '选择固定题目'}</option>
+          )}
           {[...topics].map(([k, s]) => (
             <option key={k} value={k}>
               {label(s)}
@@ -233,6 +256,7 @@ export function Compare({
               </label>
               {o && (
                 <b className={o.run.dry_run ? 'warn' : ''}>
+                  <GroupMark id={sample?.subject_id} />
                   {mode(o.run.dry_run)} · {o.cp.step} 步
                 </b>
               )}
@@ -249,7 +273,9 @@ export function Compare({
                 }}
                 empty={
                   !o
-                    ? '请选择检查点'
+                    ? ids[i]
+                      ? '该版本已不可用 · 选择同题版本'
+                      : '请选择检查点'
                     : o.samples.length
                       ? '此步没有该种子样张'
                       : '暂无样张，请核对运行记录'

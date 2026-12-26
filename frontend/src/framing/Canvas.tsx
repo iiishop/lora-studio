@@ -1,5 +1,6 @@
 import { useState, useRef, useLayoutEffect, type PointerEvent, type RefObject } from 'react'
 import { Hand, MousePointer2, Scan, Minus, Plus, Undo2, Redo2, Maximize } from 'lucide-react'
+import { single } from '../Shortcuts'
 import { durationMs } from '../Motion'
 import {
   adjust,
@@ -29,6 +30,7 @@ const edges = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']
 export function Canvas({
   s,
   url,
+  caption,
   memory,
   add,
   update,
@@ -46,6 +48,7 @@ export function Canvas({
   setRatio,
 }: {
   s: Session
+  caption: string
   url: string
   memory: Memory
   add: (box: Rect) => void
@@ -76,6 +79,30 @@ export function Canvas({
   const viewport = useRef<Size>({ w: 1, h: 1 }),
     animation = useRef(0)
   const [cam, paint] = useState<Camera>(memory.cam ?? { x: 0, y: 0, k: 1 })
+  const layer = useRef<HTMLDivElement>(null)
+  const rendered = useRef(cam)
+  const pointerFrame = useRef(0)
+  // Transform the already positioned artwork until the camera settles. Keep
+  // hit targets and labels at screen scale, including when zoom is interrupted.
+  function clearTransform() {
+    if (!layer.current) return
+    layer.current.style.transform = ''
+    layer.current.style.removeProperty('--inverse')
+  }
+  useLayoutEffect(() => {
+    rendered.current = cam
+    clearTransform()
+  }, [cam])
+  function draw(c: Camera) {
+    const base = rendered.current
+    const k = c.k / base.k
+    memory.cam = c
+    const node = layer.current
+    if (!node) return
+    node.style.transform =
+      'translate(' + (c.x - k * base.x) + 'px,' + (c.y - k * base.y) + 'px) scale(' + k + ')'
+    node.style.setProperty('--inverse', String(1 / k))
+  }
   function move(c: Camera, animate = false) {
     cancelAnimationFrame(animation.current)
     const start = memory.cam,
@@ -84,7 +111,7 @@ export function Canvas({
       memory.cam = next
       paint(next)
     }
-    if (!animate || !start || reduce.matches) {
+    if (!animate || !start || reduce.matches || document.body.dataset.keyboard) {
       apply(c)
       return
     }
@@ -94,8 +121,12 @@ export function Canvas({
       const f =
         reduce.matches || !duration
           ? 1
-          : 1 - Math.pow(1 - Math.min(1, Math.max(0, t - time) / 240), 4)
-      apply({
+          : 1 - Math.pow(1 - Math.min(1, Math.max(0, t - time) / duration), 4)
+      if (f === 1) {
+        apply(c)
+        return
+      }
+      draw({
         x: start!.x + (c.x - start!.x) * f,
         y: start!.y + (c.y - start!.y) * f,
         k: start!.k + (c.k - start!.k) * f,
@@ -117,6 +148,8 @@ export function Canvas({
     move(zoom(cam, v.w / 2, v.h / 2, f, image, v))
   }
   function cancel() {
+    cancelAnimationFrame(pointerFrame.current)
+    if (drag.current?.edge === 'pan') move({ ...drag.current.cam })
     drag.current = null
     show(undefined)
     hold(false)
@@ -168,6 +201,7 @@ export function Canvas({
       node.removeEventListener('wheel', wheel)
       window.removeEventListener('blur', cancel)
       cancelAnimationFrame(animation.current)
+      cancelAnimationFrame(pointerFrame.current)
       focus.current = null
     }
   }, [memory])
@@ -175,6 +209,8 @@ export function Canvas({
     if (!ready || drag.current || e.button > 1 || !e.isPrimary) return
     e.preventDefault()
     cancelAnimationFrame(animation.current)
+    const cam = memory.cam ?? rendered.current
+    paint({ ...cam })
     const node = e.currentTarget
     node.focus()
     const target = (e.target as HTMLElement).closest<HTMLElement>('[data-crop]')
@@ -213,7 +249,13 @@ export function Canvas({
     const dx = e.clientX - d.x,
       dy = e.clientY - d.y
     if (d.edge === 'pan') {
-      move(constrain({ ...d.cam, x: d.cam.x + dx, y: d.cam.y + dy }, image, viewport.current))
+      const next = constrain(
+        { ...d.cam, x: d.cam.x + dx, y: d.cam.y + dy },
+        image,
+        viewport.current,
+      )
+      if (end) move(next)
+      else draw(next)
       return
     }
     const [a, b] = (d.edge === 'new' ? ratio : d.row!.ratio).split(':').map(Number)
@@ -315,7 +357,11 @@ export function Canvas({
         className="viewport"
         data-tool={held ? 'pan' : tool}
         onPointerDown={start}
-        onPointerMove={(e) => track(e)}
+        onPointerMove={(e) => {
+          if (!drag.current) return
+          cancelAnimationFrame(pointerFrame.current)
+          pointerFrame.current = requestAnimationFrame(() => track(e))
+        }}
         onPointerUp={(e) => track(e, true)}
         onLostPointerCapture={() => {
           if (drag.current) cancel()
@@ -332,7 +378,9 @@ export function Canvas({
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.altKey) return
           const key = e.key.toLowerCase()
+          if (key.length === 1 && key !== ' ' && !single(e.target)) return
           if (key === 'escape') {
+            e.preventDefault()
             if (drag.current) cancel()
             else if (previous.current) {
               move(previous.current)
@@ -340,11 +388,15 @@ export function Canvas({
             } else choose('select')
             return
           }
-          if (drag.current || e.ctrlKey || e.metaKey) return
+          if (drag.current) {
+            e.preventDefault()
+            return
+          }
+          if (e.ctrlKey || e.metaKey) return
           const step = e.shiftKey ? 10 : 1
           if (key === ' ') hold(true)
           else if (key === 'n') choose('new')
-          else if (key === 'f') center()
+          else if (key === 'f' || key === '0') center()
           else if (key === '1') magnify(1)
           else if (key === '+' || key === '=') magnify(cam.k * 1.1)
           else if (key === '-') magnify(cam.k / 1.1)
@@ -372,7 +424,7 @@ export function Canvas({
             <button onClick={back}>回素材核对</button>
           </div>
         ) : (
-          <>
+          <div ref={layer} className="art-layer">
             <img
               draggable={false}
               src={url}
@@ -432,10 +484,13 @@ export function Canvas({
                 <span>{number(rows.length)} · 草稿</span>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
       <div className="canvas-foot">
+        <small className="frame-name" title={caption}>
+          {caption} · J / K
+        </small>
         {draft ? (
           <b>
             {draft.w} × {draft.h} px

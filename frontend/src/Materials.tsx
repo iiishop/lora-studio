@@ -9,8 +9,9 @@ import {
   Layers,
   ImageOff,
 } from 'lucide-react'
+import { single } from './Shortcuts'
 import { Count, useIndicator } from './Motion'
-import { Dialog } from './common'
+import { Dialog, GroupMark } from './common'
 import {
   endpoint,
   invalidWord,
@@ -22,6 +23,8 @@ import {
   type Change,
 } from './projects'
 export type View = {
+  comparison?: import('./training/Compare').Comparison
+  positions?: number[]
   conflictKey?: string
   reviewVersion?: string
   cropFilter?: string
@@ -38,6 +41,7 @@ type Props = {
   view: View
   busy: boolean
   edit: (c: Change) => void
+  health?: () => void
   start: (path: string) => void
 }
 function title(x: Item) {
@@ -55,12 +59,20 @@ function Thumb({ src, eager = false }: { src: string; eager?: boolean }) {
   )
 }
 const preview = (p: Project, x: Item) =>
-  endpoint(p.id) + '/items/' + encodeURIComponent(x.id) + '/thumbnail?v=' + encodeURIComponent(p.version)
+  endpoint(p.id) +
+  '/items/' +
+  encodeURIComponent(x.id) +
+  '/thumbnail?v=' +
+  encodeURIComponent(p.version)
 function Word({ label, value, set }: { label: string; value: string; set: (s: string) => void }) {
   return (
     <label>
       {label}
-      <input value={value} onChange={(e) => set(e.target.value)} aria-invalid={invalidWord(value)} />
+      <input
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        aria-invalid={invalidWord(value)}
+      />
       {invalidWord(value) ? <span role="alert">{wordHelp}</span> : <small>清空将去掉这个词</small>}
     </label>
   )
@@ -93,7 +105,9 @@ const Tile = memo(function Tile({
         <span>
           {dirty ? '• ' : ''}
           {x.region ? '选区 · ' : ''}
-          {x.filename.length > 28 ? x.filename.slice(0, 14) + '…' + x.filename.slice(-10) : x.filename}
+          {x.filename.length > 28
+            ? x.filename.slice(0, 14) + '…' + x.filename.slice(-10)
+            : x.filename}
         </span>
       </button>
     </div>
@@ -120,13 +134,25 @@ export function Materials(props: Props) {
         <h1>素材导入与分组</h1>
         {!!p.items.length && (
           <>
+            <button onClick={props.health} disabled={busy}>
+              体检
+            </button>
+            <small>
+              {new Set(p.items.map((x) => x.source_id)).size} 原图 ·{' '}
+              {p.items.filter((x) => x.crop_id && !x.excluded).length} 选区 ·{' '}
+              {p.items.filter((x) => x.excluded).length} 排除
+            </small>
+          </>
+        )}
+        {!!p.items.length && (
+          <>
             {p.last_root && (
               <button disabled={busy} onClick={() => start(p.last_root)}>
                 <RefreshCw />
                 再次导入
               </button>
             )}
-            <button className="primary" disabled={busy} onClick={() => start('')}>
+            <button disabled={busy} onClick={() => start('')}>
               <FolderInput />
               导入源图
             </button>
@@ -163,7 +189,8 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
   const list = useRef<HTMLDivElement>(null)
   const included = useMemo(() => p.items.filter((x) => !x.excluded).length, [p])
   const groups = useMemo(
-    () => groupRows(p.items.filter((x) => filter === '全部' || x.excluded === (filter === '已排除'))),
+    () =>
+      groupRows(p.items.filter((x) => filter === '全部' || x.excluded === (filter === '已排除'))),
     [p, filter],
   )
   const rows = useMemo(() => groups.flat(), [groups])
@@ -233,7 +260,15 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
   }, [p, view])
   function move(e: KeyboardEvent) {
     const tile = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')
-    if (!tile) return
+    if (
+      !tile ||
+      e.nativeEvent.isComposing ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.defaultPrevented
+    )
+      return
     const i = rows.findIndex((r) => r.id === tile.dataset.id)
     // Each group starts a new grid row, including after a short final row.
     function vertical(direction: -1 | 1, cols: number) {
@@ -260,6 +295,10 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
       ArrowLeft: i - 1,
       ArrowRight: i + 1,
     }
+    if (single(tile)) {
+      to.j = i + 1
+      to.k = i - 1
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const cols = getComputedStyle(tile.closest('.tiles')!).gridTemplateColumns.split(' ').length
       to[e.key] = vertical(e.key === 'ArrowDown' ? 1 : -1, cols)
@@ -274,7 +313,11 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
   const groupWord = (a: Item) =>
     String(d[key('groups', a.group_id || '', 'word')]?.value ?? a.group_word)
   function inspector(a: Item) {
-    const change = (field: 'shared' | 'word' | 'excluded', value: string | boolean, label: string) =>
+    const change = (
+      field: 'shared' | 'word' | 'excluded',
+      value: string | boolean,
+      label: string,
+    ) =>
       edit({
         scope: 'items',
         id: a.id,
@@ -404,7 +447,10 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
             <section className="group" key={a.id}>
               <div className="row">
                 <Layers />
-                <h2>{title(a)}</h2>
+                <h2>
+                  <GroupMark id={a.shared ? null : a.group_id} />
+                  {title(a)}
+                </h2>
                 <small>
                   <Count n={g.filter((x) => !x.excluded).length} /> 项参与
                 </small>

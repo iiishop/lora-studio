@@ -11,11 +11,13 @@ import { Compare } from './Compare'
 import './training.css'
 
 export function Training({
+  view,
   p,
   t,
   models,
   go,
 }: {
+  view: import('../Materials').View
   p: Project
   t: TrainingState
   models: Profile[]
@@ -25,15 +27,22 @@ export function Training({
   const [history, retain] = useState(false)
   const [replacement, ask] = useState<{ run: Run; step: number }>()
   const root = useRef<HTMLDivElement>(null)
-  const positions = useRef([0, 0, 0])
+  const positions = useRef((view.positions ??= [0, 0, 0]))
+  const checkpoint = r?.checkpoints.filter((c) => c.resumable).sort((a, b) => b.step - a.step)[0]
+  const unavailable =
+    r && r.model_id !== p.base_model
+      ? '请切回原基模型'
+      : (r?.dry_run ? !t.canDry : !t.canTrain)
+        ? '原执行模式不可用'
+        : ''
   useLayoutEffect(() => {
     const main = root.current?.closest('main')
-    if (!main) return
+    if (!main || !s) return
     main.scrollTop = positions.current[tab]
     return () => {
       positions.current[tab] = main.scrollTop
     }
-  }, [tab])
+  }, [tab, !!s])
   useEffect(() => {
     if (tab === 2) retain(true)
   }, [tab])
@@ -60,7 +69,7 @@ export function Training({
     else void t.preflight(params)
   }
   function restore(run: Run, step: number) {
-    if (run.model_id !== p.base_model || (run.dry_run && !s?.dry_run_available)) {
+    if (run.model_id !== p.base_model || (run.dry_run ? !t.canDry : !t.canTrain)) {
       t.fail('请切换至原基模型，并核对原执行模式是否可用。')
       return
     }
@@ -120,6 +129,30 @@ export function Training({
       ) : (
         <>
           <div hidden={tab !== 0}>
+            {r?.status === 'stopped' && !resume && (
+              <div className="row recovery-strip">
+                <b>
+                  上次{r.dry_run ? '演练' : '训练'}停在 {r.step} / {r.total} 步
+                </b>
+                {t.locked ? (
+                  <span>待核对运行状态</span>
+                ) : !checkpoint ? (
+                  <span>本次没有可恢复断点，权重不能用于续训</span>
+                ) : unavailable ? (
+                  <span>{unavailable}</span>
+                ) : (
+                  <>
+                    <span>最近可恢复至 {checkpoint.step} 步</span>
+                    <button onClick={() => restore(r, checkpoint.step)}>
+                      载入 {checkpoint.step} 步断点
+                    </button>
+                  </>
+                )}
+                <button className="quiet" onClick={() => t.select(1)}>
+                  查看记录
+                </button>
+              </div>
+            )}
             <Settings key={s.model_id} {...{ p, t, models, errors, go, inspect }} />
           </div>
           {tab === 1 &&
@@ -133,6 +166,7 @@ export function Training({
           <div hidden={tab !== 2}>
             {(history || tab === 2) && s.runs.length > 0 ? (
               <Compare
+                memory={view}
                 runs={s.runs}
                 locked={t.locked || t.running}
                 resume={restore}
@@ -172,7 +206,11 @@ export function Training({
                       disabled={!enabled}
                       onClick={() => inspect()}
                     >
-                      {busy === 'preflight' ? '正在预检…' : t.report ? '重新预检' : '运行预检'}
+                      {busy === 'preflight'
+                        ? '正在预检…'
+                        : t.report || resume
+                          ? '重新预检'
+                          : '运行预检'}
                     </button>
                     {(t.report || busy === 'start' || busy === 'resume') && (
                       <button
@@ -198,7 +236,10 @@ export function Training({
                       </span>
                     )}
                     <button onClick={() => t.select(0)}>返回配置</button>
-                    <button className="primary" onClick={() => t.select(tab === 1 ? 2 : 1)}>
+                    <button className="primary meter" onClick={() => t.select(tab === 1 ? 2 : 1)}>
+                      {r && active(r) && r.total > 0 && (
+                        <i style={{ transform: 'scaleX(' + Math.min(1, r.step / r.total) + ')' }} />
+                      )}
                       {tab === 1 ? '查看版本与样张' : '查看运行监控'}
                     </button>
                   </>

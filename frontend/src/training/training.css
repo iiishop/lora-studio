@@ -350,3 +350,4 @@ dialog .switch-footer {
   dialog[open]:has(.switch-footer) { display: flex; }
   dialog:has(.switch-footer) .body { overflow: auto; }
 }
+.training .compare-pair[data-wheel] .sample-view img {transition:none}

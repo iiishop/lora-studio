@@ -1,3 +1,4 @@
+import { editsFor, type Revision } from './Bulk'
 import { Reconcile } from './Reconcile'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -32,6 +33,7 @@ import { usePreview } from './usePreview'
 import './labels.css'
 
 type Props = {
+  summarize?: (data: { id: string; version: string; missing: number; conflicts: number }) => void
   p: Project
   accept: (p: Project) => void
   gate: RefObject<Gate | null>
@@ -96,6 +98,7 @@ export function Labels(props: Props) {
 
 function Workspace({
   initial,
+  summarize,
   path,
   accept,
   gate,
@@ -107,6 +110,10 @@ function Workspace({
   tell,
 }: Props & { initial: State; path: string }) {
   const [state, set] = useState(initial)
+  const [open, toggle] = useState(false)
+  const [retryBatch, offer] = useState<{ plan: Revision; skips: number; version: string }>()
+  const [revision, record] = useState<Revision>()
+  const [receipt, report] = useState('')
   const [latest, compare] = useState<State>()
   const [selected, select] = useState(
     initial.rows.find((r) => r.item_id === view.selected) ??
@@ -152,6 +159,18 @@ function Workspace({
   const running = active(job),
     locked = !!busy || running || stale
   const version = project.version
+  const missing = rows.filter((r) => !complete(r, state.settings)).length
+  const ready =
+    !Object.values(state.skipped).some((code) => code !== 'excluded') &&
+    !dirty &&
+    !locked &&
+    !missing &&
+    !state.conflicts.length &&
+    !rows.some((r) => r.review.length || r.blocked)
+  useEffect(
+    () => summarize?.({ id: project.id, version, missing, conflicts: state.conflicts.length }),
+    [summarize, project.id, version, missing, state.conflicts.length],
+  )
   const preview = usePreview<{ state: State; messages: Message[] }>(
     path + '/preview',
     row && !stale && !running
@@ -176,18 +195,15 @@ function Workspace({
     }
   }, [])
   useLayoutEffect(() => {
-    status(
-      busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''),
-      !!busy,
-    )
+    status(busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''), !!busy)
     gate.current = {
       closeActive: running ? (fn) => requestExit(() => fn) : undefined,
-      pending: () => dirty || !!busy || running || modal,
+      pending: () => dirty || !!busy || running || modal || open,
       flush: () => {
-        if (dirty && !locked && !latest) save()
+        if (dirty && !locked && !latest && !open) save()
       },
       leave: (fn) => {
-        if (lock.current || modal || plan || latest) {
+        if (lock.current || open || modal || plan || latest) {
           tell('请先完成当前操作')
           return
         }
@@ -292,10 +308,14 @@ function Workspace({
   }, [running, busy, stale, state])
   function clear() {
     write({})
+    report('')
+    offer(undefined)
     update(undefined)
     fail('')
   }
   function edit(text: string) {
+    offer(undefined)
+    report('')
     const { crop_id, crop_version } = row
     const texts = { ...current?.texts, [slot]: text }
     if (text === (row.texts[slot] ?? '')) delete texts[slot]
@@ -304,14 +324,16 @@ function Workspace({
     else delete next[crop_id]
     write(next)
   }
-  function save(next?: Row) {
-    if (locked || ime || conflict) return
+  async function save(next?: Row) {
+    if (locked || ime || conflict || lock.current) return false
     if (!settingsDraft && !current) {
       if (next) choose(next.group, next.crop_id)
       else tell(count ? '请选择未保存的选区' : '已到当前列表末尾')
-      return
+      return true
     }
-    void run('保存中…', async () => {
+    report('')
+    offer(undefined)
+    const failure = await run('保存中…', async () => {
       const result = await request<State>(path + '/save', {
         version,
         settings: settingsDraft,
@@ -328,8 +350,87 @@ function Workspace({
           before[row.crop_id + '/' + row.crop_version + '/' + k] = row.texts[k] ?? ''
         remember(before)
       }
-      tell('已保存')
-      if (next) choose(next.group, next.crop_id)
+      if (next) {
+        const target = result.rows.find(
+          (x) => x.crop_id === next.crop_id && x.crop_version === next.crop_version,
+        )
+        if (target) {
+          choose(target.group, target.crop_id)
+          tell(
+            '已保存 · ' +
+              names.group(target.group) +
+              ' · ' +
+              names.name(target) +
+              ' · ' +
+              slot +
+              '档',
+          )
+        } else tell('已保存，下一项已变化，请核对列表')
+      } else tell('已保存')
+    })
+    return !failure
+  }
+  function batch(plan: Revision, skips: number) {
+    if (locked || lock.current || settingsDraft || !plan.changes.length) return
+    const edits = editsFor(plan)
+    const matches = (result: State) => {
+      const rows = new Map(result.rows.map((x) => [x.crop_id, x]))
+      return (
+        result.project.id === project.id &&
+        edits.every((edit) => {
+          const row = rows.get(edit.crop_id)
+          return (
+            row?.crop_version === edit.crop_version &&
+            row.texts[plan.slot] === edit.texts[plan.slot]
+          )
+        })
+      )
+    }
+    report('')
+    offer(undefined)
+    void run('正在保存批量修改…', async () => {
+      let result: State
+      try {
+        result = await request<State>(path + '/save', { version, edits })
+        if (!matches(result)) throw Error()
+      } catch (e) {
+        const rejected =
+          e instanceof Problem &&
+          ['invalid_caption', 'invalid_input', 'conflict'].includes(e.message)
+        const retained = { ...drafts }
+        for (const edit of edits) retained[edit.crop_id] = edit
+        write(retained)
+        report(
+          (rejected ? '失败 ' : '未确认 ') +
+            edits.length +
+            ' 框 · 跳过 ' +
+            skips +
+            ' 框 · 已保留草稿',
+        )
+        if (rejected) offer({ plan, skips, version })
+        else {
+          block(true)
+          const fresh = await request<State>(path)
+          if (matches(fresh) && !count) {
+            apply(fresh)
+            write({})
+            block(false)
+            report('已核对 ' + edits.length + ' 框正文一致 · 跳过 ' + skips + ' 框')
+            remember({})
+            record(undefined)
+            return
+          }
+          compare(fresh)
+        }
+        throw e
+      }
+      apply(result)
+      const remaining = { ...drafts }
+      for (const edit of edits) delete remaining[edit.crop_id]
+      write(remaining)
+      remember({})
+      record(plan)
+      report('已改 ' + edits.length + ' 框 · 跳过 ' + skips + ' 框 · 失败 0 · 未确认 0')
     })
   }
   function configure(form: Form, tested: string) {
@@ -346,7 +447,11 @@ function Workspace({
       planTrigger.current = null
     }
   }, [busy, plan])
-  function prepare(scope: Scope, overwrite = false) {
+  function prepare(
+    scope: Scope,
+    overwrite = false,
+    subset?: { group: string; crop_ids: string[]; slot: Slot },
+  ) {
     if (locked || conflict) return
     if (dirty) {
       fail('请先保存或放弃所有草稿，再核对发送范围。')
@@ -356,21 +461,34 @@ function Workspace({
       show(true)
       return
     }
-    planTrigger.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    planTrigger.current = subset
+      ? document.querySelector<HTMLElement>('.bulk-open')
+      : document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
     void run('核对范围…', async () => {
       const result = await request<Plan>(path + '/plan', {
         version,
         scope,
         ...(scope === 'group' || scope === 'terms' ? { group } : {}),
         ...(scope === 'crop' ? { crop_id: row.crop_id, slot } : {}),
+        ...subset,
         overwrite,
       })
       const known = new Map(rows.map((x) => [x.crop_id, x]))
       if (
         result.targets.some((t) => {
           const r = known.get(t.crop_id)
-          return !r || r.crop_version !== t.crop_version || r.group !== t.group
+          return (
+            (subset &&
+              (!subset.crop_ids.includes(t.crop_id) ||
+                subset.group !== t.group ||
+                subset.slot !== t.slot ||
+                (!overwrite && t.overwrite))) ||
+            !r ||
+            r.crop_version !== t.crop_version ||
+            r.group !== t.group
+          )
         })
       )
         throw new Problem('stale_crop')
@@ -428,6 +546,26 @@ function Workspace({
                 ? '核对中…'
                 : ''}
         </small>
+        {retryBatch && retryBatch.version === version && !settingsDraft && (
+          <button disabled={locked} onClick={() => batch(retryBatch.plan, retryBatch.skips)}>
+            仅重试失败的 {retryBatch.plan.changes.length} 框
+          </button>
+        )}
+        {receipt && <small role="status">{receipt}</small>}
+        {!review && group && <b>{names.group(group)}</b>}
+        {!review && !!preview.data?.state.conflicts.length && (
+          <button
+            onClick={() => {
+              const target = document.querySelector<HTMLDetailsElement>('.disputed details')
+              if (target) {
+                target.open = true
+                target.querySelector('summary')?.focus()
+              }
+            }}
+          >
+            定位 {preview.data.state.conflicts.length} 个冲突
+          </button>
+        )}
         {skipped.length > 0 && (
           <details>
             <summary>跳过 {skipped.length} 项</summary>
@@ -480,6 +618,8 @@ function Workspace({
         >
           {review ? (
             <Review
+              {...{ ready, revision, batch, open, toggle }}
+              settingsDirty={!!settingsDraft}
               focusEditor={!!view.reviewVersion}
               {...{
                 state,
@@ -541,24 +681,42 @@ function Workspace({
             {dirty && (
               <>
                 <span className="warn">{count ? count + ' 框未保存' : '准备设置未保存'}</span>
+                {count > 0 && (
+                  <button
+                    disabled={!!busy}
+                    onClick={() => {
+                      const x = rows.find((r) => drafts[r.crop_id])
+                      if (x) choose(x.group, x.crop_id)
+                    }}
+                  >
+                    定位草稿
+                  </button>
+                )}
                 <button disabled={!!busy} onClick={clear}>
                   放弃更改
                 </button>
               </>
             )}
             {!review && row && (
-              <button className="primary" disabled={!dirty || locked} onClick={() => save()}>
+              <button
+                className={dirty ? 'primary' : ''}
+                disabled={!dirty || locked}
+                onClick={() => save()}
+              >
                 保存准备设置
               </button>
             )}
             {review && !running && row && (
-              <button className="primary" onClick={() => go(5)}>
-                去训练
+              <button className={ready ? 'primary' : ''} onClick={() => go(5)}>
+                去训练预检
                 <ArrowRight />
               </button>
             )}
             {!running && row && (
-              <button onClick={() => go(review ? 3 : 4)}>
+              <button
+                className={!review && !dirty && !state.conflicts.length ? 'primary' : ''}
+                onClick={() => go(review ? 3 : 4)}
+              >
                 {review ? '返回词库' : '去正式打标'}
                 <ArrowRight />
               </button>
@@ -577,6 +735,8 @@ function Workspace({
             apply(latest)
             compare(undefined)
             write(edits)
+            offer(undefined)
+            report('')
             update(settings)
             block(false)
             remember({})
