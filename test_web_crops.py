@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from uuid import uuid4
 
+import pytest
 import requests
 from PIL import Image
 
@@ -253,3 +254,90 @@ def test_tk_copied_rows_keep_distinct_identity(api, tmp_path):
     assert a == saved["frame"]["crops"][0]
     assert a["crop_id"] != b["crop_id"]
     assert sample(api, src, b).status_code == 200
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+def test_undo_preserves_crop_assignment_atomically(api, tmp_path, excluded):
+    src, _, frame = setup_frame(api, tmp_path)
+    a, b, c = crop(), crop(0.25), crop(0.5)
+    project = ok(put(api, src, frame, [a, b, c]))["project"]
+    first, middle, _ = project["items"]
+    ok(
+        change(
+            api,
+            project,
+            items=[
+                {
+                    "id": first["id"],
+                    "excluded": not excluded,
+                    "shared": excluded,
+                    "word": "first",
+                },
+                {
+                    "id": middle["id"],
+                    "excluded": excluded,
+                    "shared": not excluded,
+                    "word": "second",
+                },
+            ],
+        )
+    )
+    file = tmp_path / "demo/project.json"
+    data = json.loads(file.read_bytes())
+    data["items"][1].update(caption="removed annotation", caption_long="removed long")
+    file.write_text(json.dumps(data))
+    frame = ok(requests.get(api + src))
+    before = frame["crops"][1]
+    expected = 409 if excluded else 200
+    assert sample(api, src, before).status_code == expected
+    deleted = ok(put(api, src, frame, [a, c], confirm_delete=True))
+    assert sample(api, src, before).status_code == 404
+    assert "removed annotation" not in file.read_text()
+    restored = ok(put(api, src, deleted["frame"], [a, b, c]))
+    item = restored["project"]["items"][1]
+    assert item["excluded"] is excluded
+    assert item["shared"] is not excluded
+    assert item["word"] == "second"
+    assert not item["has_results"]
+    assert "removed long" not in file.read_text()
+    after = restored["frame"]["crops"][1]
+    assert after["crop_id"] == b["crop_id"]
+    assert after["crop_version"] != before["crop_version"]
+    assert after["excluded"] is excluded
+    assert sample(api, src, after).status_code == expected
+    reopened = ok(write(api, {"directory": str(file.parent)}, "/open"))
+    assert reopened["items"][1] == item
+    saved = ok(requests.get(api + src))["crops"][1]
+    for target in ("vision", "blip", "train"):
+        assert sample(api, src, saved, target).status_code == expected
+
+
+def test_undo_scoped_to_source_and_distinct_from_copy(api, tmp_path):
+    src, path, frame = setup_frame(api, tmp_path)
+    a, b = crop(), crop(0.5)
+    p = ok(put(api, src, frame, [a, b]))["project"]
+    p = ok(
+        change(
+            api,
+            p,
+            items=[{"id": p["items"][1]["id"], "word": "second", "excluded": True}],
+        )
+    )
+    other = path.parent / "other" / path.name
+    other.parent.mkdir()
+    other.write_bytes(path.read_bytes())
+    p = ok(scan(api, p, path.parent))["project"]
+    second = f"/{p['id']}/sources/{p['items'][-1]['source_id']}"
+    deleted = ok(put(api, src, ok(requests.get(api + src)), []))
+    assert put(api, second, ok(requests.get(api + second)), [b]).status_code == 422
+    restored = ok(put(api, src, deleted["frame"], [b, a]))
+    assert restored["project"]["items"][0]["word"] == "second"
+    assert restored["frame"]["crops"][0]["excluded"]
+    deleted = ok(put(api, src, restored["frame"], [a]))
+    copy = dict(crop(0.5), from_id=a["crop_id"])
+    new = ok(put(api, src, deleted["frame"], [a, copy]))
+    assert not new["frame"]["crops"][1]["excluded"]
+    assert new["project"]["items"][1]["word"] == ""
+    again = ok(put(api, src, new["frame"], [a, copy, b]))
+    assert again["frame"]["crops"][2]["excluded"]
+    assert again["project"]["items"][2]["word"] == "second"
