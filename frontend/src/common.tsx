@@ -2,7 +2,13 @@ import { useId, useEffect, useLayoutEffect, useRef, useState, type ReactNode } f
 import { FolderOpen, X } from 'lucide-react'
 declare global {
   interface Window {
-    pywebview?: { api?: { choose_directory?: () => Promise<string | null> } }
+    pywebview?: {
+      api?: {
+        enable_close_guard?: () => Promise<void>
+        confirm_close?: () => Promise<void>
+        choose_directory?: () => Promise<string | null>
+      }
+    }
   }
 }
 export function Dialog({

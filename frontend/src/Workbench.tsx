@@ -1,3 +1,4 @@
+import { Framing, type Gate } from './framing/Framing'
 import { durationMs } from './Motion'
 import { Toast, useNotices } from './Toast'
 import { useEffect, useRef, useState } from 'react'
@@ -52,7 +53,10 @@ const stages = [
   ['正式打标审阅', Tags, '批量生成标注，定位失败项并逐张修订。'],
   ['训练与样张对比', ChartNoAxesCombined, '设置训练参数、查看进度并比较固定种子的样张。'],
 ] as const
-type Action = { kind: 'create' | 'open' | 'import' | 'recent' | 'switch'; value?: string }
+type Action = {
+  kind: 'create' | 'open' | 'import' | 'recent' | 'switch' | 'frame' | 'exit'
+  value?: string
+}
 const operations = {
   create: '正在创建…',
   open: '正在打开…',
@@ -62,7 +66,13 @@ const operations = {
 }
 type Conflict = 'stale' | 'unknown' | 'lost'
 function describe(v: unknown) {
-  return v === undefined ? '目标已不存在' : v === true ? '是' : v === false ? '否' : String(v) || '空'
+  return v === undefined
+    ? '目标已不存在'
+    : v === true
+      ? '是'
+      : v === false
+        ? '否'
+        : String(v) || '空'
 }
 function Review({ latest, d, done }: { latest: Project; d: Draft; done: (draft: Draft) => void }) {
   const [choices, set] = useState<Draft>({})
@@ -111,6 +121,10 @@ export function Workbench(registry: Registry) {
     [creating, touch] = useState(false)
   const [small, collapse] = useState(false),
     [menu, expand] = useState(false)
+  const gate = useRef<Gate | null>(null)
+  const [cropStatus, cropState] = useState('')
+  const [exitPrompt, promptExit] = useState(false)
+  const closing = useRef(false)
   const lock = useRef(false),
     last = useRef(0),
     views = useRef(new Map<string, View>()),
@@ -121,6 +135,9 @@ export function Workbench(registry: Registry) {
   const task = tasks.find((t) => t.id === p?.task_type),
     model = models.find((m) => m.id === p?.base_model)
   const count = p?.items.filter((x) => !x.excluded).length || 0
+  const ready = p?.items.filter((x) => !x.excluded && x.crop_id).length ?? 0
+  const waiting = p?.items.filter((x) => !x.excluded && !x.crop_id).length ?? 0
+  const framing = stage === 2 && p && p.items.length > 0
   const word = variant(task)
   const locked = busy || !!conflict || denied
   const message = denied
@@ -156,27 +173,88 @@ export function Workbench(registry: Registry) {
   }, [refresh])
   useEffect(() => {
     function leave(e: BeforeUnloadEvent) {
+      if (closing.current || (!dirty && !creating && !busy && !gate.current?.pending())) return
+      gate.current?.flush()
       e.preventDefault()
       e.returnValue = true
     }
-    if (dirty || creating || busy) window.addEventListener('beforeunload', leave)
+    if (dirty || creating || busy || framing) window.addEventListener('beforeunload', leave)
     return () => window.removeEventListener('beforeunload', leave)
-  }, [dirty, creating, busy])
+  }, [dirty, creating, busy, framing])
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       if (e.key === 'Escape') expand(false)
       if (e.isComposing || !(e.ctrlKey || e.metaKey)) return
       if (e.key.toLowerCase() === 's') {
         e.preventDefault()
-        if (!document.querySelector('dialog[open]') && dirty && !locked && !invalid) save()
+        if (document.querySelector('dialog[open]')) return
+        if (gate.current) gate.current.flush()
+        else if (dirty && !locked && !invalid) save()
       }
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
   })
 
+  function exit() {
+    if (closing.current) return
+    closing.current = true
+    window.pywebview?.api?.confirm_close?.().catch(() => {
+      closing.current = false
+      tell('未能关闭窗口，请重试')
+    })
+  }
+  useEffect(() => {
+    function requestClose() {
+      if (busy) {
+        tell('操作进行中，请完成后再关闭')
+        return
+      }
+      if (creating || conflict) {
+        promptExit(true)
+        return
+      }
+      if (dirty) {
+        guard({ kind: 'exit' })
+        return
+      }
+      if (gate.current) gate.current.leave(exit)
+      else exit()
+    }
+    window.addEventListener('studio-close-request', requestClose)
+    return () => window.removeEventListener('studio-close-request', requestClose)
+  })
+  useEffect(() => {
+    const enable = () =>
+      window.pywebview?.api
+        ?.enable_close_guard?.()
+        .catch(() => tell('关窗保护未启用，请保存后退出'))
+    window.addEventListener('pywebviewready', enable)
+    enable()
+    return () => window.removeEventListener('pywebviewready', enable)
+  }, [])
   function go(n: number) {
-    if (n > 1 && stage <= 1) last.current = stage
+    if (n === 2 && dirty) {
+      guard({ kind: 'frame' })
+      return
+    }
+    if (gate.current && n === stage) {
+      expand(false)
+      return
+    }
+    if (gate.current && n !== stage) {
+      gate.current.leave(() => navigate(n))
+      return
+    }
+    navigate(n)
+  }
+  function navigate(n: number) {
+    if (n === 2) {
+      clear()
+      alert('')
+    }
+    cropState('')
+    if (n > 2 && stage <= 2) last.current = stage
     step(n)
     expand(false)
   }
@@ -245,6 +323,20 @@ export function Workbench(registry: Registry) {
   }
   function start(a: Action) {
     if (locked || lock.current) return
+    if (a.kind === 'exit') {
+      close()
+      exit()
+      return
+    }
+    if (a.kind === 'frame') {
+      close()
+      navigate(2)
+      return
+    }
+    if (gate.current && a.kind === 'switch') {
+      gate.current.leave(() => display(a))
+      return
+    }
     if (dirty) {
       guard(a)
       return
@@ -310,6 +402,10 @@ export function Workbench(registry: Registry) {
       return
     }
     const el = shell.current!.querySelector('main')!
+    if (stage === 2) {
+      collapse(!small)
+      return
+    }
     const parts = Array.from(el.children).filter((node) => node.tagName !== 'ASIDE')
     const before = parts[0]?.getBoundingClientRect().left ?? 0
     const selected = el.querySelector('[data-active=true]')
@@ -368,7 +464,11 @@ export function Workbench(registry: Registry) {
         <p>正在读取…</p>
       ) : recent.length ? (
         recent.map((x) => (
-          <button key={x.id} disabled={locked} onClick={() => start({ kind: 'recent', value: x.id })}>
+          <button
+            key={x.id}
+            disabled={locked}
+            onClick={() => start({ kind: 'recent', value: x.id })}
+          >
             <Folder />
             <b>{x.name}</b>
             <code>{x.id}</code>
@@ -409,6 +509,21 @@ export function Workbench(registry: Registry) {
             </div>
           </section>
         )
+      ) : framing && p ? (
+        <Framing
+          p={p}
+          view={views.current.get(p.id)!}
+          gate={gate}
+          accept={project}
+          status={cropState}
+          back={() => go(1)}
+          tell={tell}
+        />
+      ) : stage === 2 && p ? (
+        <section className="empty">
+          <h1>画布多选区裁切</h1>
+          <button onClick={() => go(1)}>先导入素材</button>
+        </section>
       ) : stage === 1 && p ? (
         <>
           {report && (
@@ -418,7 +533,9 @@ export function Workbench(registry: Registry) {
               {report.warnings.length > 0 && (
                 <details>
                   <summary>查看提醒</summary>
-                  {report.warnings.includes('deep') ? '目录超过两层，部件仍已保留' : '请核对源图目录'}
+                  {report.warnings.includes('deep')
+                    ? '目录超过两层，部件仍已保留'
+                    : '请核对源图目录'}
                 </details>
               )}
             </div>
@@ -439,9 +556,9 @@ export function Workbench(registry: Registry) {
           <Clock3 size={36} />
           <h1>{stages[stage][0]}</h1>
           <p>{stages[stage][2]}</p>
-          <b>{stage === 1 ? '先打开或新建项目' : '此版本尚未开放'}</b>
-          <button onClick={() => go(stage === 1 ? 0 : last.current)}>
-            返回{stages[stage === 1 ? 0 : last.current][0]}
+          <b>{stage <= 2 ? '先打开或新建项目' : '此版本尚未开放'}</b>
+          <button onClick={() => go(stage <= 2 ? 0 : last.current)}>
+            返回{stages[stage <= 2 ? 0 : last.current][0]}
           </button>
         </section>
       )}
@@ -479,8 +596,10 @@ export function Workbench(registry: Registry) {
             {task?.name}　/　{model?.name}
           </span>
         )}
-        <small className={dirty || conflict ? 'warn' : 'ok'}>
-          {progress || (conflict ? '待核对' : dirty ? '未保存' : p ? '已保存' : '本地服务已连接')}
+        <small className={dirty || conflict || cropStatus ? 'warn' : 'ok'}>
+          {cropStatus ||
+            progress ||
+            (conflict ? '待核对' : dirty ? '未保存' : p ? '已保存' : '本地服务已连接')}
         </small>
       </header>
       <nav aria-label="工作流程">
@@ -491,7 +610,7 @@ export function Workbench(registry: Registry) {
           <b>工作流程</b>
         </div>
         {stages.map(([name, Icon, desc], i) => {
-          const done = i === 0 ? !!p : i === 1 && !!count
+          const done = i === 0 ? !!p : i === 1 ? !!count : i === 2 && ready > 0 && !waiting
           const state =
             i === 0
               ? p
@@ -501,13 +620,20 @@ export function Workbench(registry: Registry) {
                 ? count
                   ? count + ' 项参与'
                   : '待导入'
-                : '尚未开放'
+                : i === 2
+                  ? waiting
+                    ? waiting + ' 张待确认'
+                    : ready
+                      ? ready + ' 选区'
+                      : '待导入'
+                  : '尚未开放'
           return (
             <button
               key={name}
               aria-current={stage === i ? 'step' : undefined}
               aria-label={name + ' ' + state}
               title={name + ' · ' + state + ' · ' + desc}
+              disabled={busy}
               onClick={() => go(i)}
             >
               <div className="station">
@@ -518,12 +644,16 @@ export function Workbench(registry: Registry) {
                 <b>{name}</b>
                 <small>{state}</small>
               </span>
-              {done ? <Check className="ok" /> : i > 1 ? <Clock3 /> : null}
+              {done ? <Check className="ok" /> : i > 2 ? <Clock3 /> : null}
             </button>
           )
         })}
       </nav>
-      <main tabIndex={-1} key={(p?.id || '') + stage}>
+      <main
+        className={framing ? 'framing-main' : undefined}
+        tabIndex={-1}
+        key={(p?.id || '') + stage}
+      >
         {!modal && !pending && message && <p role="alert">{message}</p>}
         {conflict ? (
           <div className="config">
@@ -590,10 +720,24 @@ export function Workbench(registry: Registry) {
               {progress === '保存中…' ? progress : '保存更改'}
             </button>
           </>
+        ) : framing ? (
+          <>
+            <span>
+              已就绪 {ready} 个选区 · {waiting} 张待确认
+            </span>
+            <button onClick={() => go(1)}>回素材核对</button>
+            <button onClick={() => go(3)}>去准备打标</button>
+          </>
         ) : p ? (
           <>
             <Check />
             已保存 · {count} 项参与
+            {stage === 1 && p.items.length > 0 && (
+              <button className="primary" disabled={locked} onClick={() => go(2)}>
+                去裁切
+                <ArrowRight />
+              </button>
+            )}
           </>
         ) : (
           <>本机工作台</>
@@ -604,6 +748,14 @@ export function Workbench(registry: Registry) {
           ))}
         </div>
       </footer>
+      {exitPrompt && (
+        <Dialog title="还有未保存的内容" close={() => promptExit(false)}>
+          <footer>
+            <button onClick={() => promptExit(false)}>留在这里</button>
+            <button onClick={exit}>放弃并退出</button>
+          </footer>
+        </Dialog>
+      )}
       {pending && (
         <Dialog title="还有未保存的更改" busy={busy} close={close}>
           <div className="body">

@@ -21,7 +21,14 @@ import {
   type Draft,
   type Change,
 } from './projects'
-export type View = { selected?: string; filter?: string; anchor?: string; offset?: number }
+export type View = {
+  cropFilter?: string
+  cameras?: Map<string, import('./framing/Canvas').Memory>
+  selected?: string
+  filter?: string
+  anchor?: string
+  offset?: number
+}
 type Props = {
   p: Project
   d: Draft
