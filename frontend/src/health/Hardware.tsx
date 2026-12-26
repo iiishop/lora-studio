@@ -8,6 +8,10 @@ import './health.css'
 
 type Hardware = {
   mock: boolean
+  plans?: Record<
+    string,
+    { level: 'unknown' | 'trial' | 'avoid'; res: number; rank: number; required_mib: number }
+  >
   gpu: null | {
     name: string
     driver: string | null
@@ -25,7 +29,8 @@ type Hardware = {
 }
 const levels = { ok: '推荐训练', warning: '勉强可训', error: '不推荐训练' }
 const externalLevels = { ok: '显存充足', warning: '资源紧张', error: '资源不足' }
-const assessment = (model?: Profile) => model?.capabilities?.train === false ? externalLevels : levels
+const assessment = (model?: Profile) =>
+  model?.capabilities?.train === false ? externalLevels : levels
 type Advice = { level: keyof typeof levels; reasons: string[]; patch: Params; required_mib: number }
 const size = (v: number | null) => (v == null ? '未知' : (v / 1024).toFixed(1) + ' GiB')
 
@@ -124,9 +129,11 @@ function Assessment({
   params: Params
 }) {
   const hardware = useContext(HardwareContext)
+  const plan = hardware?.profile.data?.plans?.[model.id]
+  const preview = compact && plan && { res: plan.res, rank: plan.rank }
   const local = useProbe<Advice>(
     t ? '' : '/api/hardware/assess',
-    JSON.stringify({ model_id: model.id, params, project_id: p?.id }),
+    JSON.stringify({ model_id: model.id, params: preview || params, project_id: p?.id }),
     t?.report,
   )
   const { data: a, refresh } = t && hardware ? hardware.advice : local
@@ -155,7 +162,10 @@ function Assessment({
         <strong aria-live="polite">
           <Gauge /> {origin} · {assessment(model)[a.level]}
         </strong>
-        <span>按默认配置估算 · {size(a.required_mib)} · 项目盘待检查</span>
+        <span>
+          {preview ? '按推荐档估算 · ' + preview.res + ' px' : '按默认配置估算'} ·{' '}
+          {size(a.required_mib)} · 项目盘待检查
+        </span>
         <small>{a.reasons.slice(1).join(' · ') || a.reasons[0]}</small>
       </div>
     )

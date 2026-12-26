@@ -148,17 +148,19 @@ export function Training({
                   <>
                     <span className={t.dry ? 'warn' : ''}>
                       {t.canTrain || t.canDry ? mode(t.dry) : '本机运行不可用'} ·{' '}
-                      {!t.canTrain && !t.canDry
-                        ? '请核对模型能力'
-                        : t.running
-                          ? '已有任务运行中'
-                          : t.report
-                            ? t.guarded
-                              ? '预检通过'
-                              : '请核对预检结果'
-                            : t.changed
-                              ? '需重新预检'
-                              : '等待预检'}
+                      {(s.recommendation?.count ?? s.included) === 0 && !t.running
+                        ? '请先导入并裁切'
+                        : !t.canTrain && !t.canDry
+                          ? '请核对模型能力'
+                          : t.running
+                            ? '已有任务运行中'
+                            : t.report
+                              ? t.guarded
+                                ? '预检通过'
+                                : '请核对预检结果'
+                              : t.changed
+                                ? '需重新预检'
+                                : '等待预检'}
                     </span>
                     {t.changed && (
                       <button disabled={!!busy} onClick={t.reset}>

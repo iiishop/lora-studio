@@ -43,6 +43,7 @@ class ModelEntry(Entry):
     architecture: str
     engine_ref: dict
     capabilities: dict
+    dry_run_available: bool
     caption_advice: str
     memory: dict
     exports: list[str]
@@ -98,6 +99,7 @@ def create_app(
             "items": [
                 ModelEntry(
                     **describe(m),
+                    dry_run_available=allow_dry_run,
                     id=m.id,
                     fields=fields(m),
                     name=m.name,

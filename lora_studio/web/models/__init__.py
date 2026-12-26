@@ -435,35 +435,49 @@ class Adapter:
         return self.training.export(run, items, config, None, None)[-1]
 
 
-def recommend(model, task, count, device):
-    trainer = model.adapter.training
-    r = getattr(trainer, "recipe", None)
-    cfg = model.adapter.preset(task, count)
-    reasons = [
-        f"{task.name} · 有效裁切 {count} 张 · 目标 {cfg['steps']} 步 · 学习率 {cfg['lr']}"
-    ]
+def memory_plan(model, cfg, device):
+    """Use the assessment estimator for both model cards and final presets."""
+    from lora_studio.web.hardware import estimate
+
+    recipe = getattr(model.adapter.training, "recipe", None)
+    res, rank = cfg["res"], cfg["rank"]
     budget = None
     level = "unknown"
     if device:
         total = device["total_mib"]
         budget = max(0, device["free_mib"] - max(1024, (total * 12 + 99) // 100))
-        sizes = r.sizes if r else (0, 0, 512, 512, 768)
-        size = max(
-            (s for t, s in zip(TIERS, sizes) if total >= t * 1024 - 256), default=0
-        )
-        level = "trial" if size else "avoid"
-        if r:
-            cfg["res"] = min(size or 512, r.res)
-            if budget < model.vram_mib or not size or total < 12032:
-                cfg.update(
-                    rank=min(8, r.rank),
-                    alpha=min(8, r.rank),
-                    res=512 if budget < model.vram_mib else cfg["res"],
-                )
-        if budget < model.vram_mib:
-            level = "avoid"
+        sizes = recipe.sizes if recipe else (0, 0, 512, 512, 768)
+        tiers = {min(res, s) for t, s in zip(TIERS, sizes) if s and total >= t * 1024 - 256}
+        if recipe:
+            if total < 12032 or not tiers:
+                rank = min(rank, 8)
+            # Preserve rank while trying smaller buckets, then reduce rank at 512.
+            for res in sorted(tiers | {512}, reverse=True):
+                if estimate(model, dict(cfg, res=res, rank=rank)) <= budget:
+                    break
+            else:
+                rank = min(rank, 8)
+        required = estimate(model, dict(cfg, res=res, rank=rank))
+        level = "trial" if tiers and required <= budget else "avoid"
+    else:
+        required = estimate(model, cfg)
+    return dict(level=level, budget_mib=budget, required_mib=required, res=res, rank=rank)
+
+
+def recommend(model, task, count, device):
+    r = getattr(model.adapter.training, "recipe", None)
+    cfg = model.adapter.preset(task, count)
+    plan = memory_plan(model, cfg, device)
+    reasons = [
+        f"{task.name} · 有效裁切 {count} 张 · 目标 {cfg['steps']} 步 · 学习率 {cfg['lr']}"
+    ]
+    if device:
+        if plan["res"] < cfg["res"] or plan["rank"] < cfg["rank"]:
+            reasons.append("按显存档位和剩余预算降低训练尺寸或网络维度")
+        cfg.update(res=plan["res"], rank=plan["rank"], alpha=min(cfg["alpha"], plan["rank"]))
         reasons.append(
-            f"当前可用显存扣除余量后约 {budget} MiB，{'不建议本机尝试' if level == 'avoid' else '仅供试跑'}"
+            f"预计需要 {plan['required_mib']} MiB，预留余量后可用 {plan['budget_mib']} MiB，"
+            + ("不建议本机尝试" if plan["level"] == "avoid" else "仅供试跑")
         )
     else:
         reasons.append("未获得显存读数，使用基础配方")
@@ -478,8 +492,7 @@ def recommend(model, task, count, device):
     )
     return cfg, dict(
         count=count,
-        level=level,
-        budget_mib=budget,
+        **plan,
         reasons=reasons,
         epochs=round(cfg["steps"] / count, 2) if count else None,
     )

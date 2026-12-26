@@ -45,7 +45,17 @@ async function load(signal: AbortSignal): Promise<State> {
     models && typeof models === 'object' && 'errors' in models && Array.isArray(models.errors)
       ? models.errors.filter((message): message is string => typeof message === 'string')
       : []
-  return { phase: 'ready', issues, models: entries(models), tasks: entries(tasks) }
+  const profiles = entries(models)
+  const names = new Map<string, number>()
+  for (const { name } of profiles) names.set(name, (names.get(name) ?? 0) + 1)
+  return {
+    phase: 'ready',
+    issues,
+    tasks: entries(tasks),
+    models: profiles.map((m) =>
+      names.get(m.name) === 1 ? m : { ...m, name: m.name + ' · ' + m.id },
+    ),
+  }
 }
 
 export default function App() {

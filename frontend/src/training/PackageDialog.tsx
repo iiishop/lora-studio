@@ -5,16 +5,20 @@ import type { PackageResult } from './model'
 export function PackageDialog({
   result,
   name,
+  engine,
   close,
   save,
 }: {
   result: PackageResult
   name: string
+  engine?: string
   close: () => void
   save: () => void
 }) {
   const errors = result.checks.filter((c) => c.level === 'error')
   const warnings = result.checks.filter((c) => c.level === 'warning')
+  const missing = warnings.filter((c) => c.key === 'dependency')
+  const parent = result.output_dir?.replace(/[\\/][^\\/]+$/, '')
   const done = result.exported === true && !errors.length
   const files = Object.entries(result.preview ?? {})
   return (
@@ -28,13 +32,30 @@ export function PackageDialog({
       focusTitle
     >
       <div className="body package">
+        <b>
+          {engine} · 参与 {result.included} · 排除 {result.excluded}
+        </b>
+        {missing.length > 0 && (
+          <p className="warn">
+            缺少 {missing.length} 项依赖 ·{' '}
+            {missing.map((c) => c.message.replace(/^外部训练前请配置 /, '')).join('、')}
+          </p>
+        )}
+        {!!files.length && <p>文件 · {files.map(([file]) => file).join(' · ')}</p>}
         {done ? (
           <>
             <b>输出目录</b>
             <Output path={result.output_dir} />
           </>
         ) : (
-          <p>预览路径仅作示例。导出时会新建独立目录，写入裁切图、标注与配置。</p>
+          <>
+            {parent && (
+              <p>
+                目标父目录 <code>{parent}</code>
+              </p>
+            )}
+            <p>预览路径仅作示例。导出时会新建独立目录，写入裁切图、标注与配置。</p>
+          </>
         )}
         {errors.map((c, i) => (
           <p role="alert" key={i}>

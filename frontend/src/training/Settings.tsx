@@ -121,7 +121,10 @@ export function Settings({
     model = models.find((m) => m.id === s.model_id),
     fields = model?.fields ?? []
   const [preview, show] = useState<string>()
-  const [recommend, review] = useState(false)
+  const [selection, select] = useState<string[]>()
+  useLayoutEffect(() => select(undefined), [s.version])
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const empty = (s.recommendation?.count ?? s.included) === 0
   const [advanced, open] = useState(false)
   const candidate = models.find((m) => m.id === preview)
   const template = model?.status === 'template'
@@ -130,9 +133,26 @@ export function Settings({
     s.recommended[f.key] != null && String(t.values[f.key]) !== String(s.recommended[f.key])
   const diff = fields.filter((f) => changed(f) && f.type !== 'directory' && f.key !== 'base')
   const advice = s.recommendation
-  function apply() {
-    t.edit(Object.fromEntries(diff.map((f) => [f.key, s.recommended[f.key]])))
-    review(false)
+  const manual = (f: Field) => String(t.values[f.key]) !== String(s.params[f.key])
+  const pending = fields.filter(manual)
+  function apply(keys: string[]) {
+    const chosen = diff.filter((f) => keys.includes(f.key))
+    if (chosen.length)
+      t.applyRecommendation(Object.fromEntries(chosen.map((f) => [f.key, s.recommended[f.key]])))
+    select(undefined)
+  }
+  function review(quick: boolean) {
+    const safe = diff.filter((f) => !manual(f)).map((f) => f.key)
+    if (quick && safe.length === diff.length) apply(safe)
+    else select(safe)
+  }
+  function openPackage(button: HTMLButtonElement, action: 'preview' | 'export') {
+    opener.current = button
+    inspect(action)
+  }
+  function closePackage() {
+    t.dismiss()
+    requestAnimationFrame(() => opener.current?.focus())
   }
   const disabled = t.locked || !!t.resume
   const summary = useRef<HTMLDivElement>(null)
@@ -208,10 +228,20 @@ export function Settings({
             <>
               <div className="row">
                 <b>{model.engine_ref?.id}</b>
-                <button disabled={disabled || t.running} onClick={() => inspect('preview')}>
+                <button
+                  disabled={disabled || t.running}
+                  onClick={(e) => {
+                    openPackage(e.currentTarget, 'preview')
+                  }}
+                >
                   {t.busy === 'preview' ? '读取中…' : '预览配置'}
                 </button>
-                <button disabled={disabled || t.running} onClick={() => inspect('export')}>
+                <button
+                  disabled={disabled || t.running || empty}
+                  onClick={(e) => {
+                    openPackage(e.currentTarget, 'export')
+                  }}
+                >
                   {t.busy === 'export' ? '导出中…' : '导出配置包'}
                 </button>
               </div>
@@ -242,35 +272,50 @@ export function Settings({
             <div className="train-card">
               <div className="row">
                 <h2>基础参数</h2>
-                <button disabled={disabled || !diff.length} onClick={apply}>
+                <button disabled={disabled || empty || !diff.length} onClick={() => review(true)}>
                   智能推荐参数
                 </button>
-                <button className="quiet" disabled={disabled} onClick={() => review(true)}>
+                <button
+                  className="quiet"
+                  disabled={disabled || empty}
+                  onClick={() => review(false)}
+                >
                   查看推荐差异
                 </button>
               </div>
-              {advice && (
-                <details className="reason">
-                  <summary>
-                    推荐依据 · {advice.mock && '模拟硬件 · '}
-                    {advice.count} 张{advice.epochs != null && ' · 约 ' + advice.epochs + ' 轮'} ·{' '}
-                    {
+              {empty ? (
+                <p className="reason">默认预设 · 补齐样本后重新推荐</p>
+              ) : (
+                advice && (
+                  <details className="reason">
+                    <summary>
+                      推荐依据 · {s.recommended.res} px 显存估算 · {advice.mock && '模拟硬件 · '}
+                      {advice.count} 张{advice.epochs != null && ' · 约 ' + advice.epochs + ' 轮'} ·{' '}
                       {
-                        trial: '可试跑',
-                        avoid: '不建议本机训练',
-                        unknown: '显存未知',
-                      }[advice.level]
-                    }
-                  </summary>
-                  {advice.reasons.map((r) => (
-                    <p key={r}>{r}</p>
-                  ))}
-                </details>
+                        {
+                          trial: diff.length ? '推荐档可试跑' : '可试跑',
+                          avoid: '不建议本机训练',
+                          unknown: '显存未知',
+                        }[advice.level]
+                      }
+                    </summary>
+                    {advice.reasons.map((r) => (
+                      <p key={r}>{r}</p>
+                    ))}
+                  </details>
+                )
               )}
-              <small role="status">
-                {diff.length ? '可更新 ' + diff.length + ' 项' : '已匹配推荐值'} ·
-                保留输出目录与底模路径
-              </small>
+              {t.undoRecommendation && (
+                <button className="quiet" disabled={disabled} onClick={t.undoRecommendation}>
+                  撤销推荐
+                </button>
+              )}
+              {!empty && (
+                <small role="status">
+                  {diff.length ? '可更新 ' + diff.length + ' 项' : '已匹配推荐值'} ·
+                  保留输出目录与底模路径
+                </small>
+              )}
               <details>
                 <summary>查看受影响样本 · 全局触发词 {p.trigger}</summary>
                 {p.items
@@ -317,7 +362,7 @@ export function Settings({
             <h2>训练概览</h2>
           </div>
           <p>
-            {model?.name} · {template ? '仅模板' : model ? support(model) : '未知能力'}
+            {model?.name} · {template ? '仅模板' : model ? support(model, t.canDry) : '未知能力'}
           </p>
           <div className="metrics">
             <span>
@@ -330,7 +375,11 @@ export function Settings({
           <p>
             排除 {s.excluded} 项 · {p.trigger}
           </p>
-          <small>项目参数快照 · 推荐值按当前类型和 {s.included} 个可用样本提供</small>
+          {empty ? (
+            <p className="warn">请先导入源图、裁切并审阅标注，再导出或运行。</p>
+          ) : (
+            <small>项目参数快照 · 推荐值按当前类型和 {s.included} 个可用样本提供</small>
+          )}
         </div>
         <div className="train-card" ref={summary}>
           <h2>训练预检</h2>
@@ -338,9 +387,11 @@ export function Settings({
             <p>
               {template
                 ? '请先选择可执行模型'
-                : !t.canTrain && !t.canDry
-                  ? '当前可直接预览和导出配置包。'
-                  : '运行预检以核对标注、资源和输出目录。'}
+                : empty
+                  ? '暂无有效裁切，仅可预览配置。'
+                  : !t.canTrain && !t.canDry
+                    ? '请预览配置，核对数据与外部训练依赖。'
+                    : '运行预检以核对标注、资源和输出目录。'}
             </p>
           ) : (
             <>
@@ -424,20 +475,43 @@ export function Settings({
         <PackageDialog
           result={t.bundle}
           name={model?.name ?? s.model_id}
-          close={t.dismiss}
+          engine={model?.engine_ref?.id}
+          close={closePackage}
           save={() => inspect('export')}
         />
       )}
       {preview != null && (
         <Dialog title="更换基模型" close={() => show(undefined)} busy={!!t.busy}>
           <div className="body">
-            <ModelCards models={models} selected={candidate} choose={show} />
+            <ModelCards
+              models={models}
+              selected={candidate}
+              current={model}
+              dryRun={s.dry_run_available}
+              choose={show}
+            />
             <p>
               {candidate?.engine_ref?.id} · {candidate?.exports?.join(' · ') || '尚未提供配置包'}
             </p>
             <p>将替换当前模型的参数快照和未提交修改，保留素材、审阅及历史。</p>
           </div>
-          <footer>
+          <footer className="switch-footer">
+            <div className="switch-info">
+              <b>
+                当前 {model?.name ?? s.model_id} → {candidate?.name ?? '请选择'}
+              </b>
+              {candidate && (
+                <small>
+                  {support(candidate, s.dry_run_available)}
+                  {candidate.capabilities?.train === false && ' · 外部实训'}
+                </small>
+              )}
+              {!!pending.length && (
+                <small className="warn">
+                  将放弃手改 {pending.length} 项 · {pending.map((f) => f.label).join('、')}
+                </small>
+              )}
+            </div>
             <button data-first disabled={!!t.busy} onClick={() => show(undefined)}>
               取消
             </button>
@@ -454,22 +528,38 @@ export function Settings({
           </footer>
         </Dialog>
       )}
-      {recommend && (
-        <Dialog title="查看推荐差异" close={() => review(false)}>
+      {selection && (
+        <Dialog title="查看推荐差异" close={() => select(undefined)}>
           <div className="body">
+            {diff.length > 0 && <p>当前值 → 推荐值 · 只应用勾选项，保留输出目录与底模路径。</p>}
             {diff.length
               ? diff.map((f) => (
-                  <p key={f.key}>
+                  <label className="row recommendation-option" key={f.key}>
+                    <input
+                      type="checkbox"
+                      checked={selection.includes(f.key)}
+                      onChange={(e) =>
+                        select(
+                          e.target.checked
+                            ? [...selection, f.key]
+                            : selection.filter((k) => k !== f.key),
+                        )
+                      }
+                    />
                     {f.label}　{String(t.values[f.key])} → {String(s.recommended[f.key])}
-                  </p>
+                    {manual(f) && <small className="warn">已手改</small>}
+                  </label>
                 ))
               : '当前参数与推荐值一致'}
           </div>
           <footer>
-            <button data-first onClick={() => review(false)}>
+            <button data-first onClick={() => select(undefined)}>
               取消
             </button>
-            <button disabled={disabled || !diff.length} onClick={apply}>
+            <button
+              disabled={disabled || empty || !diff.some((f) => selection.includes(f.key))}
+              onClick={() => apply(selection)}
+            >
               应用推荐值
             </button>
           </footer>

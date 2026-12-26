@@ -247,6 +247,7 @@ def advise(model, params, device, free_disk):
 
 
 def routes(catalog, models, read, mock):
+    from lora_studio.web.models import memory_plan
     from lora_studio.web.web_training import fields, normalize
 
     router = APIRouter(prefix="/api/hardware")
@@ -269,9 +270,14 @@ def routes(catalog, models, read, mock):
         model = next(
             (m for m in models if m.id == mid or (not mid and m.adapter)), None
         )
+        snapshot = device()
         return {
             "mock": bool(mock),
-            "gpu": device(),
+            "gpu": snapshot,
+            "plans": {
+                m.id: memory_plan(m, m.adapter.defaults(), snapshot)
+                for m in models if fields(m)
+            },
             "cpu_count": os.cpu_count(),
             "ram_mib": ram(),
             "disk_free_mib": disk(path),

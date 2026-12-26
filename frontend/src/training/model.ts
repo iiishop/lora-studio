@@ -124,7 +124,10 @@ export function parse(fields: Field[], values: Params) {
   return { params, errors }
 }
 
-export type PackageResult = Pick<Report, 'version' | 'checks' | 'output_dir'> & {
+export type PackageResult = Pick<
+  Report,
+  'version' | 'checks' | 'output_dir' | 'included' | 'excluded'
+> & {
   preview?: Record<string, string | string[] | string[][]>
   exported?: boolean
   commands?: string[][]

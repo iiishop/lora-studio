@@ -444,3 +444,52 @@ it('allows export without a rehearsal server and rejects a stale export receipt'
   expect(screen.queryByText('/wrong')).toBeNull()
   expect(writes).toHaveBeenCalledTimes(1)
 })
+
+it('protects manual values from either recommendation entry and undoes only selected changes', async () => {
+  const { snapshot } = setup()
+  const models = [{...registry.models[0], fields:[
+    {...fields[0],key:'steps',label:'目标总步数',max:1000},
+    {...fields[0],key:'every',label:'保存间隔',max:1000},
+    {...fields[0],key:'output',label:'输出目录',type:'directory' as const},
+  ]}]
+  snapshot.params = {steps:30, every:6, output:'/old'}
+  snapshot.recommended = {steps:60, every:12, output:'/default'}
+  render(<Workbench models={models} tasks={registry.tasks} />)
+  fireEvent.click(await screen.findByText('冬日'))
+  await screen.findByText('项目已打开')
+  fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
+  for (const [original, value] of [['30','80'], ['6','10'], ['/old','/custom']]) {
+    fireEvent.change(await screen.findByDisplayValue(original), {target:{value}})
+  }
+  for (const title of ['智能推荐参数','查看推荐差异']) {
+    fireEvent.click(screen.getByText(title))
+    const steps = screen.getByRole('checkbox',{name:/目标总步数/}) as HTMLInputElement
+    expect(steps.checked).toBe(false)
+    expect((screen.getByRole('checkbox',{name:/保存间隔/}) as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(steps)
+    fireEvent.click(screen.getByText('应用推荐值'))
+    expect(screen.getByDisplayValue('60')).toBeTruthy()
+    expect(screen.getByDisplayValue('10')).toBeTruthy()
+    fireEvent.click(screen.getByText('撤销推荐'))
+    for(const original of ['80','10','/custom']) expect(screen.getByDisplayValue(original)).toBeTruthy()
+  }
+})
+
+it('separates empty presets from training and export readiness', async () => {
+  const { snapshot } = setup()
+  snapshot.included = 0
+  snapshot.dry_run_available = false
+  snapshot.recommendation = {
+    count: 0, level: 'trial', epochs: null, mock: true, reasons: [], budget_mib: 14161,
+  }
+  const models = [{ ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } }]
+  render(<Workbench models={models} tasks={registry.tasks} />)
+  fireEvent.click(await screen.findByText('冬日'))
+  await screen.findByText('项目已打开')
+  fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
+  await screen.findByText('默认预设 · 补齐样本后重新推荐')
+  expect(screen.queryByText(/可试跑/)).toBeNull()
+  expect(screen.queryByText(/导出 · 演练/)).toBeNull()
+  expect(screen.getByText('导出配置包').closest('button')?.disabled).toBe(true)
+  expect(screen.getByText('预览配置').closest('button')?.disabled).toBe(false)
+})

@@ -249,3 +249,37 @@ def test_do_not_copy_old_model_files(tmp_path):
         assert "swap" not in settings and "workflow" not in settings
         assert not (folder / "command.json").exists()
         assert not state(url)["runs"]
+
+
+@pytest.mark.parametrize(
+    "baseline,res,level",
+    [(8192, 1024, "trial"), (11264, 768, "trial"), (13312, 512, "trial"),
+     (18432, 512, "avoid")],
+)
+def test_card_and_recommendation_match_final_assessment(tmp_path, baseline, res, level):
+    (tmp_path / "local.json").write_text(json.dumps(
+        dict(id="local", name="Local", template="sdxl", vram_mib=baseline)
+    ))
+    with serve(create_app(
+        profile_dir=tmp_path, projects=tmp_path / "projects", hardware_mock="16"
+    )) as host:
+        api = host + "/api/projects"
+        labels, *_ = framed(api, tmp_path)
+        p = ok(change(api, state(labels)["project"], base_model="local", task_type="style"))
+        snap = state(labels.removesuffix("labels") + "training")
+        params, advice = snap["recommended"], snap["recommendation"]
+        hardware = host + "/api/hardware"
+        assessment = ok(write(hardware, dict(
+            project_id=p["id"], model_id="local", params=params
+        ), "/assess"))
+        assert params["steps"] == 60
+        if level == "trial":
+            assert assessment["level"] == "ok", assessment
+            assert assessment["required_mib"] <= advice["budget_mib"]
+        else:
+            assert assessment["level"] == "error"
+        assert params["res"] == res and advice["level"] == level
+        card = state(hardware + "/profile")["plans"]["local"]
+        assert card["level"] == level
+        assert card["required_mib"] == advice["required_mib"] == assessment["required_mib"]
+        assert card["res"] == res and card["rank"] == params["rank"]

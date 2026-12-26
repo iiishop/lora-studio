@@ -42,13 +42,13 @@ uv run --locked --extra desktop web_studio.py
 
 ## 硬件建议与数据集体检
 
-- `GET /api/hardware/profile?project_id=…` 返回第 0 张 NVIDIA 卡的总量、空闲量、进程占用、驱动、主存、磁盘、Python 和缺失文件。容量单位为 MiB。没有读数时 GPU 为 null。模拟只用于测试，真实启动重新检查本机。
+- `GET /api/hardware/profile?project_id=…` 返回第 0 张 NVIDIA 卡的总量、空闲量、进程占用、驱动、主存、磁盘、Python 和缺失文件。容量单位为 MiB。plans 按模型 ID 返回推荐尺寸、rank、预算和最终参数的显存估算，使用与 assess 相同的估算公式。没有读数时 GPU 为 null。模拟只用于测试，真实启动重新检查本机。
 - `POST /api/hardware/assess` 传 `{model_id,params,project_id?}`，返回估算值 required_mib、level、reasons 和可选用的降压参数 patch。它只评估资源，训练入口另看 capabilities 和预检。训练建议取近期至多三次空闲量的最低值，预留总量的 12% 或 1 GiB 中较大者。ComfyUI 占用已计入空闲量。没有同机峰值验证，勿把估算当作实训保证。
 - `GET /api/projects/{pid}/diagnostics` 返回 version、summary、issues、groups、tags。按纳入的源图和有效框检查重复、分辨率、比例、分组、标注、词冲突和触发词覆盖。按 issues[].targets 定位。比对后排除用项目 PATCH 传 version、comparison（含源文件版本及适用的裁切版本）和 items，仅设 excluded=true。409 时重新读取再比对。排除可撤销，原图保留。
 
 ## 模型、导出与本地扩展
 
-`GET /api/registry/models` 中 status 表示适配器是否存在。分别查看 capabilities.export、dry_run、train。MOSS 保留本机实训、样张与续训。其他内置模型及其扩展可导出、可在开启演练时模拟训练，实训由外部环境完成。演练不会运行外部脚本或验证权重。
+`GET /api/registry/models` 中 status 表示适配器是否存在。分别查看 capabilities.export、dry_run、train。演练还需要 dry_run_available 为真。MOSS 保留本机实训、样张与续训。其他内置模型及其扩展可导出、可在开启演练时模拟训练，实训由外部环境完成。演练不会运行外部脚本或验证权重。
 
 |模型 ID|训练器与权重组件（文件名省略 .safetensors）|标注与注意事项|
 |---|---|---|
@@ -59,7 +59,7 @@ uv run --locked --extra desktop web_studio.py
 |krea2|musubi-tuner · dit、text_encoder、vae|Krea 2 RAW、Qwen3-VL 4B、Qwen-Image VAE，长句描述|
 
 1. 另行安装 [sd-scripts](https://github.com/kohya-ss/sd-scripts/tree/88ff6b5391e89822d0463df8769591273d0d28b1) 或 [musubi-tuner](https://github.com/kohya-ss/musubi-tuner/tree/f8a1b03794a49239a3539015075f5123d6c07d66)。默认查找仓库根下同名目录及其独立 .venv，可用 LORA_SD_SCRIPTS、LORA_MUSUBI 指向对应目录。组件放在 `models/<模型 ID>/<组件>.safetensors`，可用 LORA_WEIGHTS 替换 models 根目录。MOSS 继续用原路径。先在独立环境检查 Python 依赖、Accelerate、CUDA、bf16、优化器和可选 FP8 支持，再核对脚本版本、磁盘、权重与许可。工作台仅静态检查路径。
-2. `GET /api/projects/{pid}/training` 返回 params、recommended 和 recommendation。新模型以每框人物 15、画风 30、服装或物件 40 次曝光作为实验起点，画风学习率减半。单卡微批和累积默认均为 1，epochs 只作折算，导出只设置总步数。显存不足会建议降低分辨率或 rank。MOSS 保留原步数取整和参数。
+2. `GET /api/projects/{pid}/training` 返回 params、recommended 和 recommendation。新模型以每框人物 15、画风 30、服装或物件 40 次曝光作为实验起点，画风学习率减半。单卡微批和累积默认均为 1，epochs 只作折算，导出只设置总步数。显存不足时按分辨率档位和 rank 降档复核，仍超预算则标记 avoid。手改项默认不参与推荐覆盖，勾选应用后可撤销。MOSS 保留原步数取整和参数。
 3. 向同一路径下的 `/preview` 或 `/export` POST `{version,params}`。前者预览，后者成功时 exported=true，写入输出根目录的 `export/<唯一 ID>`。检查 checks 和 output_dir。每次导出独立，未完成的目录不可用于训练。MOSS 使用 dataset.toml 与 command.json，缺底模时先替换 models/moss/base.safetensors 占位路径。其他模型写入裁切 PNG、同名 TXT、images.json、dataset.toml、run.toml 和 commands.json。配置使用绝对路径，移动后需更新。核对后在对应引擎根目录、激活其环境，按 commands.json 的参数数组顺序逐条运行，前一步成功后再继续。musubi 依次缓存潜变量、缓存文本、训练。修改图文后重新导出。生成的命令不经过 shell，保留带空格的路径。
 
 将如下内容保存为仓库根目录的 `local-profiles/ink.json`，重启工作台。也可设置 LORA_PROFILES 指向专用目录，使用同字段的平铺 TOML。每个文件一个模型，UTF-8，最多 64 KiB。

@@ -47,7 +47,9 @@ it.each([
   ['/api/registry/models', { items: [{ id: 'missing-name' }] }],
   ['/api/registry/task-types', { items: null }],
 ] as const)('rejects malformed or unhealthy %s', async (endpoint, body) => {
-  vi.stubGlobal('fetch', (path: string) => (path === endpoint ? Response.json(body) : success(path)))
+  vi.stubGlobal('fetch', (path: string) =>
+    path === endpoint ? Response.json(body) : success(path),
+  )
   render(<App />)
   expect(await screen.findByRole('button', { name: '重试' })).toBeTruthy()
   expect(screen.queryByText('本地服务已连接')).toBeNull()
@@ -78,4 +80,15 @@ it('aborts a stalled check and ignores its late result after recovery', async ()
     finish(Response.json({ status: 'down' }))
   })
   expect(screen.getByText('本地服务已连接')).toBeTruthy()
+})
+
+it('disambiguates duplicate model names everywhere by registration ID', async () => {
+  vi.stubGlobal('fetch', async (path: string) =>
+    path === '/api/registry/models'
+      ? Response.json({ items: ['xl', 'ink-xl'].map((id) => ({ id, name: 'XL' })) })
+      : success(path),
+  )
+  render(<App />)
+  expect(await screen.findByText('XL · ink-xl')).toBeTruthy()
+  expect(screen.getByText('XL · xl')).toBeTruthy()
 })

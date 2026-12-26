@@ -1134,9 +1134,14 @@ dialog:has(.models), dialog:has(.steps) {
 }
 .caption-tip { color: var(--blue); }
 @media (prefers-reduced-motion: no-preference) {
-  .models label { transition: border-color 140ms, color 140ms; }
-  .caption-tip, .train-columns { animation: model-in 160ms ease-out; }
-}
-@keyframes model-in {
-  from { opacity: .5; transform: translateY(3px); }
+  body:not([data-keyboard]) .models label {
+    transition: border-color var(--fast), color var(--fast);
+  }
+  body:not([data-keyboard]) :is(.caption-tip, .train-columns) {
+    transition: opacity var(--fast) var(--out), transform var(--fast) var(--out);
+    @starting-style {
+      opacity: .5;
+      transform: translateY(3px);
+    }
+  }
 }

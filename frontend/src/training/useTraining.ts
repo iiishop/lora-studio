@@ -19,6 +19,7 @@ export function useTraining(
 ) {
   const [snapshot, set] = useState<Snapshot>()
   const [draft, write] = useState<Params>({})
+  const [undo, remember] = useState<Params>()
   const [simulation, simulate] = useState(false)
   const canTrain = model?.capabilities?.train ?? model?.status === 'executable'
   const canDry = !!snapshot?.dry_run_available && (model?.capabilities?.dry_run ?? canTrain)
@@ -47,12 +48,19 @@ export function useTraining(
     agree(false)
   }
   function reset() {
+    remember(undefined)
     write({})
     from(undefined)
     simulate(false)
     invalidate()
   }
   function edit(patch: Params) {
+    // Later edits win. Undo can still restore the other recommended fields.
+    remember((old) => {
+      if (!old) return
+      const rest = Object.entries(old).filter(([k]) => !Object.hasOwn(patch, k))
+      return rest.length ? Object.fromEntries(rest) : undefined
+    })
     invalidate()
     write((old) => {
       const next = { ...old, ...patch }
@@ -62,7 +70,13 @@ export function useTraining(
       return next
     })
   }
+  function applyRecommendation(patch: Params) {
+    const previous = Object.fromEntries(Object.keys(patch).map((k) => [k, values[k]]))
+    edit(patch)
+    remember(previous)
+  }
   function prepare(r: Run, step: number) {
+    remember(undefined)
     invalidate()
     from({ run_id: r.run_id, step })
     simulate(r.dry_run)
@@ -125,6 +139,7 @@ export function useTraining(
       reading.current = false
     }
   }, [path, p?.base_model])
+  useLayoutEffect(() => remember(undefined), [p?.version])
   useEffect(() => {
     if (!p) return
     invalidate()
@@ -236,6 +251,8 @@ export function useTraining(
     !report.checks.some((c) => c.level === 'error' || (c.level === 'warning' && !ack))
   return {
     snapshot,
+    applyRecommendation,
+    undoRecommendation: undo ? () => edit(undo) : undefined,
     canDry,
     canTrain,
     bundle,

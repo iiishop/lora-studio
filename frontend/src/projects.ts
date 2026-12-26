@@ -8,6 +8,7 @@ export type Profile = Entry & {
   dependencies?: string[]
   exports?: string[]
   memory?: { vram_mib: number; tiers: Record<string, number> }
+  dry_run_available?: boolean
   capabilities?: { export: boolean; dry_run: boolean; train: boolean }
   triggers?: string[]
   defaults?: Record<string, unknown>
