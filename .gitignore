@@ -11,7 +11,8 @@ __pycache__/
 # projects & training runs
 projects/
 backups/
-/checks/
+checks/
+!scripts/checks/
 output/
 data/
 models/

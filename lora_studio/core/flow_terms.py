@@ -484,7 +484,7 @@ def edit(app):
         scoped_title.set(f"区分层 · 仅 {key or '未分组'} 的 core 词（每行一个英文词组）")
         cands = work["outfit_term_candidates"].get(key, [])
         if not cands:
-            ui.label(rows, "还没有候选。运行 flow_terms.py --proj <project.json> --api <api.json> 生成。",
+            ui.label(rows, "还没有候选。运行 python lora_studio/core/flow_terms.py --proj <project.json> --api <api.json> 生成。",
                      ui.M, 9).pack(anchor="w", padx=6, pady=6)
             return
         for cand in sorted(cands, key=lambda r: (-r.get("count", 1), norm(r.get("term", "")))):
