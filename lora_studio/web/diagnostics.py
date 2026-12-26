@@ -109,7 +109,8 @@ def diagnose(project, data, rows, grouped):
             report("low_resolution", f"{w} × {h}，短边低于 {threshold} px", [ref])
         if max(w, h) > 3 * min(w, h):
             report("aspect", f"{w} × {h}，长短边比例超过 3:1", [ref])
-        records.append((ref, fingerprint(image)))
+        version = metadata[ref["source_id"]][1]
+        records.append((ref | {"source_version": version}, fingerprint(image)))
 
     for a in active:
         sources[a.source_id].append(a)
