@@ -277,6 +277,11 @@ def test_near_matches_form_one_group(api, tmp_path):
     near = [i for i in report["issues"] if i["code"] == "near_duplicate"]
     assert len(near) == 1 and len(near[0]["targets"]) == 5
     assert 0.9 < near[0]["similarity"] < 1
+    targets = near[0]["targets"]
+    assert len({t["source_version"] for t in targets}) == 5
+    Image.new("RGB", (64, 64), "red").save(root / "4.png")
+    edits = [{"id": targets[0]["item_id"], "excluded": True}]
+    assert change(api, p, items=edits, comparison=targets).status_code == 409
 
 
 def test_headroom_cannot_be_freed_beyond_capacity():
@@ -287,3 +292,102 @@ def test_headroom_cannot_be_freed_beyond_capacity():
     result = advise(model, model.adapter.defaults(), simulated("8"), 8192)
     assert "建议再释放" not in str(result["reasons"])
     assert result["patch"]
+
+
+@pytest.fixture
+def comparison_project(api, tmp_path):
+    root = tmp_path / "images"
+    paths = {name: picture(root / name / "same.png") for name in "AB"}
+    for path in paths.values():
+        image = Image.new("RGB", (64, 64), "blue")
+        image.paste("green", (32, 0, 64, 64))
+        image.save(path)
+    folder = tmp_path / "demo"
+    p = ok(scan(api, ok(create(api, folder)), root))["project"]
+    url = api + "/" + p["id"]
+    for item in p["items"]:
+        src = f"/{p['id']}/sources/{item['source_id']}"
+        ok(put(api, src, state(api + src), [crop(), crop(0.5)]))
+    pairs = [
+        i["targets"]
+        for i in state(url + "/diagnostics")["issues"]
+        if i["code"] == "duplicate"
+    ]
+    assert len(pairs) == 3
+    return state(url), paths, folder / "project.json", pairs
+
+
+@pytest.mark.parametrize("by_crop", [False, True])
+@pytest.mark.parametrize("changed", ["A", "B", "removed"])
+def test_comparison_rejects_changed_bytes(api, comparison_project, by_crop, changed):
+    p, paths, file, pairs = comparison_project
+    targets = next(t for t in pairs if bool(t[0]["crop_id"]) == by_crop)
+    selected = next(
+        x
+        for x in p["items"]
+        if x["group"] == "B" and x["id"] in {t["item_id"] for t in targets}
+    )
+    if changed == "removed":
+        paths["A"].unlink()
+    else:
+        Image.new("RGB", (64, 64), "red").save(paths[changed])
+        if changed == "B":
+            assert (
+                ok(scan(api, p, paths["B"].parents[1]))["project"]["version"]
+                == p["version"]
+            )
+    before = file.read_bytes()
+    result = change(
+        api, p, items=[{"id": selected["id"], "excluded": True}], comparison=targets
+    )
+    assert result.status_code == 409, result.text
+    assert result.json()["detail"] in {"stale_source", "stale_crop"}
+    assert file.read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["items", "sources"])
+def test_versioned_thumbnail(api, comparison_project, kind):
+    from hashlib import sha256
+    from io import BytesIO
+
+    p, paths, _, pairs = comparison_project
+    item = next(x for x in p["items"] if x["group"] == "B" and x["region"][0] == 32)
+    key = item["id"] if kind == "items" else item["source_id"]
+    url = f"{api}/{p['id']}/{kind}/{key}/thumbnail"
+    version = sha256(paths["B"].read_bytes()).hexdigest()
+    query = {"source_version": version}
+    image = Image.open(BytesIO(requests.get(url, params=query, timeout=5).content))
+    assert image.size == ((32, 64) if kind == "items" else (64, 64))
+    Image.new("RGB", (64, 64), "red").save(paths["B"])
+    assert requests.get(url, params=query, timeout=5).status_code == 409
+    assert requests.get(url, timeout=5).status_code == 200
+    assert all(t["source_version"] == version for pair in pairs for t in pair)
+
+
+@pytest.mark.parametrize("by_crop", [False, True])
+def test_comparison_scope(api, comparison_project, by_crop):
+    p, paths, file, pairs = comparison_project
+    before = file.read_bytes()
+    originals = [path.read_bytes() for path in paths.values()]
+    targets = next(t for t in pairs if bool(t[0]["crop_id"]) == by_crop)
+    included = {t["item_id"] for t in targets}
+    sibling = next(x["id"] for x in p["items"] if x["id"] not in included)
+    chosen = targets[0]["item_id"] if by_crop else sibling
+    edits = [{"id": chosen, "excluded": True}]
+    if by_crop:
+        outside = [{"id": sibling, "excluded": True}]
+        assert change(api, p, comparison=targets, items=outside).status_code == 422
+        stale = [targets[0], dict(targets[1], crop_version="outdated")]
+        result = change(api, p, comparison=stale, items=edits)
+        assert result.status_code == 409 and result.json()["detail"] == "stale_crop"
+    all_items = [{"id": x["id"], "excluded": True} for x in p["items"]]
+    assert change(api, p, comparison=targets, items=all_items).status_code == 422
+    assert change(api, p, comparison=targets[:1], items=edits).status_code == 422
+    assert (
+        change(api, p, comparison=targets, items=edits, name="other").status_code == 422
+    )
+    assert file.read_bytes() == before
+    updated = ok(change(api, p, comparison=targets, items=edits))
+    assert len(updated["items"]) == 4
+    assert [x["id"] for x in updated["items"] if x["excluded"]] == [chosen]
+    assert [path.read_bytes() for path in paths.values()] == originals
