@@ -241,6 +241,14 @@ def mapping_key(row, data, pid):
     return digest(json.dumps([pid, root, name])), root, name
 
 
+def item_tags(row):
+    # Only explicitly paused rows store their tags outside the Tk fields.
+    # Older projects can have stale web_* copies after a Tk edit.
+    if row.get("web_shared"):
+        return row.get("web_word", ""), row.get("web_parts", [])
+    return row.get("outfit", ""), row.get("parts", [])
+
+
 def edit_groups(rows, data, pid, edits):
     groups = {}
     for row in rows:
@@ -257,26 +265,24 @@ def edit_groups(rows, data, pid, edits):
         old = mapping.get(name, name)
         mapping[name] = edit.word
         for _, _, row in groups[edit.id]:
-            if (
-                row.get("web_manual")
-                or row.get("web_word", row.get("outfit", "")) != old
-            ):
+            if row.get("web_manual") or item_tags(row)[0] != old:
                 continue
-            if "web_word" in row:
-                row["web_word"] = edit.word
-            if not row.get("web_shared"):
-                row["outfit"] = edit.word
+            row["web_word" if row.get("web_shared") else "outfit"] = edit.word
 
 
 def assets(data, task, pid):
     cfg = data["config"]
     grouped = bool({"skin", "outfit"}.intersection(task.triggers))
-    variants = any(source(row, data) for row in data["items"])
+
+    def origin(row):
+        return row.get("web_root", data.get("last_root"))
+
+    grouped_roots = {origin(row) for row in data["items"] if source(row, data)}
     for aid, row in index_rows(data, pid).items():
         group = source(row, data)
-        word = row.get("web_word", row.get("outfit", ""))
-        shared = row.get("web_shared", not group and variants)
-        parts = row.get("web_parts", row.get("parts", []))
+        word, parts = item_tags(row)
+        automatic = not (group or word or parts or row.get("web_manual"))
+        shared = row.get("web_shared", automatic and origin(row) in grouped_roots)
         tags = {}
         if grouped and not shared:
             tags["outfit"] = word
@@ -300,24 +306,26 @@ def assets(data, task, pid):
         )
 
 
-def edit_row(row, edit, data):
+def edit_row(row, edit):
     if edit.excluded is not None:
         row["web_excluded"] = edit.excluded
     if edit.word is None and edit.shared is None:
         return
-    group = source(row, data)
+    word, parts = item_tags(row)
     if edit.word is not None:
         if edit.word.casefold() == "_base":
             raise HTTPException(422, "invalid_word")
-        row["web_word"] = edit.word
+        word = edit.word
         row["web_manual"] = True
     if edit.shared is not None:
         row["web_shared"] = edit.shared
-    row.setdefault("web_word", row.get("outfit", group))
-    row.setdefault("web_parts", row.get("parts", []))
-    shared = row.get("web_shared", False)
-    row["outfit"] = "" if shared else row["web_word"]
-    row["parts"] = [] if shared else row["web_parts"]
+    if row.get("web_shared"):
+        row["web_word"], row["web_parts"] = word, parts
+        row["outfit"], row["parts"] = "", []
+    else:
+        row["outfit"], row["parts"] = word, parts
+        row.pop("web_word", None)
+        row.pop("web_parts", None)
 
 
 def scan(data, root):
@@ -527,7 +535,7 @@ def project_routes(root, models, tasks):
             for edit in body.items:
                 if edit.id not in rows:
                     raise HTTPException(404, "item_not_found")
-                edit_row(rows[edit.id], edit, data)
+                edit_row(rows[edit.id], edit)
             return commit(file, data, raw)
 
     @router.post("/{pid}/import")

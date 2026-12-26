@@ -275,3 +275,82 @@ def test_tk_roundtrip(api, tmp_path):
     assert fresh["base_model"] == "sdxl"
     assert fresh["task_type"] == "object"
     assert fresh["items"] == p["items"]
+
+
+@pytest.mark.parametrize(
+    "same_root,manual", [(False, True), (True, True), (True, False), (False, False)]
+)
+def test_increment_preserves_root_assignment(api, tmp_path, same_root, manual):
+    root = tmp_path / "flat"
+    picture(root / "a.png")
+    p = ok(scan(api, ok(create(api, tmp_path / "P")), root))["project"]
+    i = p["items"][0]["id"]
+    if manual:
+        p = ok(change(api, p, items=[{"id": i, "word": "fire"}]))
+    other = root if same_root else tmp_path / "other"
+    picture(other / "blue/a.png")
+    p = ok(scan(api, p, other))["project"]
+    a, b = p["items"]
+    assert b["prefix"] == "hero, blue"
+    assert a["id"] == i
+    assert (a["shared"], a["prefix"]) == (
+        (False, "hero, fire") if manual else (same_root, "hero")
+    )
+
+
+@pytest.mark.parametrize("web_edit", [True, False])
+def test_tk_edits_survive_public_toggle(api, tmp_path, web_edit):
+    import studio
+
+    folder = tmp_path / "P"
+    root = tmp_path / "src"
+    picture(root / "blue/a.png")
+    p = ok(scan(api, ok(create(api, folder)), root))["project"]
+    j = p["items"][0]["id"]
+    if web_edit:
+        p = ok(change(api, p, items=[{"id": j, "word": "mint"}]))
+    file = folder / "project.json"
+    w = studio.Studio(tmp_path / "tk")
+    try:
+        w.load(file)
+        w.update()
+        w.tree.selection_set("0")
+        w.apply_selection("silver", ["hat"], [])
+        w.persist()
+    finally:
+        w.destroy()
+    r = json.loads(file.read_text())["items"][0]
+    assert (r["outfit"], r["parts"]) == ("silver", ["hat"])
+    p = ok(write(api, {"directory": str(folder)}, "/open"))
+    a = p["items"][0]
+    for flag in [True, False]:
+        p = ok(change(api, p, items=[{"id": j, "shared": flag}]))
+        assert p["items"][0]["prefix"] == ("hero" if flag else "hero, silver")
+    r = json.loads(file.read_text())["items"][0]
+    assert (a["word"], a["parts"], r["outfit"], r["parts"]) == (
+        "silver",
+        ["hat"],
+        "silver",
+        ["hat"],
+    )
+
+
+def test_legacy_web_backups_do_not_override_active_tk_tags(api, tmp_path):
+    folder = tmp_path / "work"
+    root = tmp_path / "src"
+    picture(root / "blue/a.png")
+    p = ok(scan(api, ok(create(api, folder)), root))["project"]
+    file = folder / "project.json"
+    data = json.loads(file.read_text())
+    data["items"][0].update(
+        web_shared=False, web_word="blue", web_parts=[], outfit="silver", parts=["hat"]
+    )
+    file.write_text(json.dumps(data))
+    fresh = ok(requests.get(api + "/" + p["id"]))
+    a = fresh["items"][0]
+    assert (a["word"], a["parts"]) == ("silver", ["hat"])
+    renamed = ok(change(api, fresh, groups=[{"id": a["group_id"], "word": "ice"}]))
+    assert renamed["items"][0]["prefix"] == "hero, silver"
+    paused = ok(change(api, renamed, items=[{"id": a["id"], "shared": True}]))
+    resumed = ok(change(api, paused, items=[{"id": a["id"], "shared": False}]))
+    assert resumed["items"] == renamed["items"]
