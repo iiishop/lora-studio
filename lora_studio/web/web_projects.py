@@ -557,6 +557,17 @@ def project_routes(root, models, tasks, training):
             db.execute("INSERT OR REPLACE INTO recent VALUES (?)", (str(folder),))
             return result
 
+    @router.get("/{pid}/diagnostics")
+    def diagnostics(pid: str):
+        from lora_studio.web.diagnostics import diagnose
+
+        file = catalog.file(pid)
+        raw, data = read(file)
+        project = view(file, raw, data)
+        task, _ = profiles(data)
+        grouped = bool({"skin", "outfit"}.intersection(task.triggers))
+        return diagnose(project, data, index_rows(data, pid), grouped)
+
     @router.get("/{pid}")
     def get(pid: str) -> Project:
         file = catalog.file(pid)

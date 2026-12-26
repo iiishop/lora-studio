@@ -17,7 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from lora_studio.web.web_projects import project_routes
+from lora_studio.web import hardware
+from lora_studio.web.web_projects import Catalog, project_routes, read
 from lora_studio.web.web_runs import Runs
 from lora_studio.web.web_training import fields
 from lora_studio.web.workbench import (
@@ -51,6 +52,7 @@ def create_app(
     dist: Path = DIST,
     allow_dry_run: bool = False,
     projects: Path = ROOT / "projects",
+    hardware_mock: str | None = None,
     models: ModelRegistry | None = None,
     tasks: TaskTypeRegistry | None = None,
 ):
@@ -127,6 +129,7 @@ def create_app(
         TypeError,
     ):
         app.add_exception_handler(error, storage_error)
+    app.include_router(hardware.routes(Catalog(projects), models, read, hardware_mock))
     app.include_router(project_routes(projects, models, tasks, training))
 
     if dist.is_dir():
