@@ -1,5 +1,6 @@
 export type Entry = { id: string; name: string }
 export type Profile = Entry & {
+  fields?: import('./training/model').Field[]
   status?: string
   triggers?: string[]
   defaults?: Record<string, unknown>

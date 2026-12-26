@@ -1,0 +1,296 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Workbench } from '../Workbench'
+import { parse, type Field, type Run, type Snapshot } from './model'
+import { Compare } from './Compare'
+import { constrain } from './Viewport'
+
+const fields: Field[] = [
+  {
+    key: 'rate',
+    label: '测试速率',
+    advanced: false,
+    group: '规模',
+    type: 'number',
+    min: 0,
+    max: 1,
+  },
+]
+const project = {
+  id: 'demo',
+  name: '冬日',
+  version: 'one',
+  base_model: 'custom',
+  task_type: 'portrait',
+  trigger: 'winter',
+  items: [],
+  defaults: {},
+}
+const registry = {
+  models: [
+    { id: 'custom', name: '合成模型', status: 'executable', fields },
+    { id: 'other', name: '扩展', status: 'template', fields: [] },
+  ],
+  tasks: [{ id: 'portrait', name: '角色' }],
+}
+const run: Run = {
+  run_id: 'test-1',
+  version: 'one',
+  model_id: 'custom',
+  dry_run: true,
+  status: 'running',
+  stage: '训练',
+  step: 7,
+  total: 20,
+  loss: null,
+  created_at: '2026-12-01',
+  updated_at: '2026-12-01',
+  params: { rate: 0.05 },
+  output_dir: '/output',
+  resume: null,
+  logs: ['测试日志'],
+  log_count: 1,
+  checkpoints: [],
+  message: '',
+}
+function setup(runs: Run[] = []) {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false
+    },
+  })
+  const snapshot: Snapshot = {
+    version: 'one',
+    model_id: 'custom',
+    dry_run_available: true,
+    params: { rate: 0.05 },
+    recommended: { rate: 0.1 },
+    sources: 3,
+    included: 3,
+    excluded: 0,
+    runs,
+  }
+  const writes = vi.fn((path: string, _: unknown): Response | Promise<Response> => {
+    if (path.endsWith('preflight'))
+      return Response.json({
+        version: snapshot.version,
+        token: 'test-token',
+        checks: [{ key: 'gpu', level: 'warning', message: '资源未知' }],
+        included: 3,
+        excluded: 0,
+        output_dir: '/output',
+        sample_count: 1,
+      })
+    if (path.endsWith('stop')) return Response.json({ ...run, status: 'stopped' })
+    return Response.json(run)
+  })
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (init.body) return writes(path, JSON.parse(String(init.body)))
+    return Response.json(
+      path.endsWith('training')
+        ? snapshot
+        : path.endsWith('/demo')
+          ? { ...project, version: snapshot.version }
+          : { items: [project] },
+    )
+  })
+  return { snapshot, writes }
+}
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
+async function enter() {
+  render(<Workbench {...registry} />)
+  fireEvent.click(await screen.findByText('冬日'))
+  await screen.findByText('项目已打开')
+  fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
+  await screen.findByText('训练配置')
+}
+it('requires acknowledgement, invalidates tickets on edits, serializes start and reconciles another window', async () => {
+  const { snapshot, writes } = setup()
+  await enter()
+  fireEvent.click(await screen.findByText('演练 dry_run'))
+  fireEvent.click(await screen.findByText('运行预检'))
+  const start = await screen.findByText('开始演练')
+  expect(start.closest('button')?.disabled).toBe(true)
+  fireEvent.click(screen.getByText('已了解风险，继续'))
+  const input = screen.getByDisplayValue('0.05')
+  fireEvent.change(input, { target: { value: '1e-4' } })
+  expect(screen.queryByText('开始演练')).toBeNull()
+  fireEvent.click(screen.getByText('运行预检'))
+  fireEvent.click(await screen.findByText('已了解风险，继续'))
+  expect(writes.mock.calls[1][1]).toMatchObject({ params: { rate: 0.0001 }, dry_run: true })
+  snapshot.version = 'two'
+  writes.mockImplementationOnce(() => Response.json({ detail: 'stale_version' }, { status: 409 }))
+  const button = screen.getByText('开始演练')
+  fireEvent.click(button)
+  fireEvent.click(button)
+  await screen.findByText(/项目已更新/)
+  expect(writes).toHaveBeenCalledTimes(3)
+  expect(screen.getByDisplayValue('1e-4')).toBeTruthy()
+  expect(screen.queryByText('开始演练')).toBeNull()
+})
+it('recovers a live run after refresh, leaves it alone on cancel and closes only after stop', async () => {
+  const { writes } = setup([run])
+  const confirm_close = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('pywebview', { api: { confirm_close } })
+  sessionStorage.setItem('training-project', 'demo')
+  render(<Workbench {...registry} />)
+  await screen.findByText('测试日志')
+  act(() => {
+    window.dispatchEvent(new Event('studio-close-request'))
+  })
+  fireEvent.click(await screen.findByText('留在工作台'))
+  expect(writes).not.toHaveBeenCalled()
+  expect(confirm_close).not.toHaveBeenCalled()
+  act(() => {
+    window.dispatchEvent(new Event('studio-close-request'))
+  })
+  fireEvent.click(await screen.findByText('停止后退出'))
+  await waitFor(() => expect(confirm_close).toHaveBeenCalledTimes(1))
+  expect(writes.mock.calls).toEqual([['/api/projects/demo/training/stop', { run_id: 'test-1' }]])
+})
+it('drops a slow poll when the stop receipt arrives first', async () => {
+  setup([run])
+  sessionStorage.setItem('training-project', 'demo')
+  render(<Workbench {...registry} />)
+  await screen.findByText('测试日志')
+  let release!: (r: Response) => void
+  const fetch = window.fetch
+  vi.stubGlobal('fetch', (path: string, init: RequestInit) =>
+    init.body ? fetch(path, init) : new Promise<Response>((resolve) => (release = resolve)),
+  )
+  act(() => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  fireEvent.click(screen.getByText('安全停止'))
+  fireEvent.click(screen.getByText('确认停止'))
+  await screen.findByText(/已停止于/)
+  await act(async () => release(Response.json({ runs: [run], version: 'one', params: run.params })))
+  expect(screen.queryByText('安全停止')).toBeNull()
+})
+it('keeps the topic fixed and removes missing images immediately', () => {
+  const sample = {
+    subject: '甲',
+    question: '全身',
+    seed: 7,
+    prompt: 'a',
+    width: 20,
+    height: 30,
+    settings: 'x',
+    url: '/a',
+  }
+  const checkpoints = [1, 2, 3].map((step) => ({
+    step,
+    resumable: false,
+    weight: true,
+    reason: '',
+    samples: [{ ...sample, seed: step === 1 ? 9 : 7, url: '/' + step }],
+  }))
+  render(
+    <Compare
+      runs={[{ ...run, checkpoints }]}
+      locked={false}
+      resume={() => {}}
+      refresh={() => {}}
+    />,
+  )
+  expect(screen.getByAltText('左侧 A').getAttribute('src')).toBe('/2')
+  fireEvent.change(screen.getByRole('combobox', { name: '左侧 A' }), {
+    target: { value: JSON.stringify([run.run_id, 1]) },
+  })
+  expect(screen.queryByAltText('左侧 A')).toBeNull()
+  expect(screen.getByText('此步没有该种子样张')).toBeTruthy()
+  expect(screen.getByAltText('右侧 B').getAttribute('src')).toBe('/3')
+  expect(constrain({ scale: 2, x: -1, y: 2 })).toEqual({ scale: 2, x: 0.25, y: 0.75 })
+  expect(parse(fields, { rate: '1e' }).errors.rate).toBeTruthy()
+})
+it('freezes on a lost launch receipt and reconciles without a second start', async () => {
+  const { writes, snapshot } = setup()
+  await enter()
+  fireEvent.click(await screen.findByText('演练 dry_run'))
+  fireEvent.click(screen.getByText('运行预检'))
+  fireEvent.click(await screen.findByText('已了解风险，继续'))
+  const fetch = window.fetch
+  let offline = false
+  vi.stubGlobal('fetch', (path: string, init: RequestInit) =>
+    offline ? Promise.reject(Error()) : fetch(path, init),
+  )
+  writes.mockImplementationOnce(() => {
+    offline = true
+    return Promise.reject(Error())
+  })
+  fireEvent.click(screen.getByText('开始演练'))
+  await screen.findByText('重新连接')
+  expect(screen.getByText('运行预检').closest('button')?.disabled).toBe(true)
+  snapshot.runs = [run]
+  offline = false
+  fireEvent.click(screen.getByText('重新连接'))
+  await screen.findByText('测试日志')
+  expect(writes).toHaveBeenCalledTimes(2)
+})
+it('previews and cancels a template, then replaces fields only on the project receipt', async () => {
+  const { writes, snapshot } = setup()
+  await enter()
+  fireEvent.change(await screen.findByDisplayValue('0.05'), { target: { value: '0.04' } })
+  fireEvent.click(screen.getByText('更换基模型'))
+  fireEvent.change(screen.getByLabelText('新基模型'), { target: { value: 'other' } })
+  fireEvent.click(screen.getByText('取消'))
+  expect(screen.getByDisplayValue('0.04')).toBeTruthy()
+  fireEvent.click(screen.getByText('更换基模型'))
+  fireEvent.change(screen.getByLabelText('新基模型'), { target: { value: 'other' } })
+  writes.mockImplementationOnce(() => {
+    snapshot.version = 'two'
+    snapshot.model_id = 'other'
+    snapshot.params = {}
+    return Response.json({ ...project, version: 'two', base_model: 'other' })
+  })
+  fireEvent.click(screen.getByText('确认更换'))
+  await screen.findByText('仅模板 · 尚无训练适配器')
+  expect(screen.queryByDisplayValue('0.04')).toBeNull()
+  expect(screen.queryByText('演练 dry_run')).toBeNull()
+  expect(screen.getByText('运行预检').closest('button')?.disabled).toBe(true)
+  expect(writes.mock.calls[0][1]).toEqual({ version: 'one', base_model: 'other' })
+})
+it('resumes only a verified point in its original mode after another preflight', async () => {
+  const { writes } = setup([
+    {
+      ...run,
+      status: 'stopped',
+      checkpoints: [
+        { step: 4, weight: false, resumable: true, samples: [], reason: '' },
+        { step: 6, weight: true, resumable: false, samples: [], reason: '' },
+      ],
+    },
+  ])
+  await enter()
+  fireEvent.click(screen.getByText('运行监控'))
+  expect(screen.getByText(/仅权重/)).toBeTruthy()
+  expect(screen.queryByText('从第 6 步续训')).toBeNull()
+  fireEvent.click(screen.getByText('从第 4 步续训'))
+  fireEvent.click(screen.getByText('运行预检'))
+  fireEvent.click(await screen.findByText('已了解风险，继续'))
+  fireEvent.click(screen.getByText('从第 4 步续训演练'))
+  await screen.findByText('测试日志')
+  expect(writes.mock.calls).toEqual([
+    [
+      '/api/projects/demo/training/preflight',
+      {
+        version: 'one',
+        params: run.params,
+        resume: { run_id: run.run_id, step: 4 },
+        dry_run: true,
+      },
+    ],
+    [
+      '/api/projects/demo/training/resume',
+      { version: 'one', token: 'test-token', acknowledge: true },
+    ],
+  ])
+})

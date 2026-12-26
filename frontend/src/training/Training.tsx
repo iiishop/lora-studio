@@ -1,0 +1,270 @@
+import { useEffect, useState, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import { Dialog } from '../common'
+import { useIndicator } from '../Motion'
+import type { Profile, Project } from '../projects'
+import { active, mode, parse, type Run } from './model'
+import type { TrainingState } from './useTraining'
+import { Monitor, Recovery } from './Monitor'
+import { Settings } from './Settings'
+import { Compare } from './Compare'
+import './training.css'
+
+export function Training({
+  p,
+  t,
+  models,
+  go,
+}: {
+  p: Project
+  t: TrainingState
+  models: Profile[]
+  go: (n: number) => void
+}) {
+  const { snapshot: s, run: r, tab, busy, resume } = t
+  const [history, retain] = useState(false)
+  const [replacement, ask] = useState<{ run: Run; step: number }>()
+  const root = useRef<HTMLDivElement>(null)
+  const positions = useRef([0, 0, 0])
+  useLayoutEffect(() => {
+    const main = root.current?.closest('main')
+    if (!main) return
+    main.scrollTop = positions.current[tab]
+    return () => {
+      positions.current[tab] = main.scrollTop
+    }
+  }, [tab])
+  useEffect(() => {
+    if (tab === 2) retain(true)
+  }, [tab])
+  const indicator = useIndicator(String(tab))
+  const [footer, mount] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => mount(document.getElementById('training-actions')), [])
+  const model = models.find((m) => m.id === s?.model_id)
+  const { params, errors } = parse(model?.fields ?? [], t.values)
+  const enabled =
+    model?.status === 'executable' && !!model.fields?.length && !t.locked && !t.running
+  function inspect() {
+    if (Object.keys(errors).length) {
+      const field = document.querySelector<HTMLInputElement>('.training [aria-invalid=true]')
+      const details = field?.closest('details')
+      if (details) details.open = true
+      field?.focus()
+      return
+    }
+    void t.preflight(params)
+  }
+  function restore(run: Run, step: number) {
+    if (run.model_id !== p.base_model || (run.dry_run && !s?.dry_run_available)) {
+      t.fail('请切换至原基模型，并核对原执行模式是否可用。')
+      return
+    }
+    if (t.changed) ask({ run, step })
+    else t.prepare(run, step)
+  }
+  return (
+    <div className="training" ref={root}>
+      {replacement && (
+        <Dialog title="载入断点参数" close={() => ask(undefined)}>
+          <div className="body">
+            将用 {replacement.run.run_id} 的运行参数替换尚未提交的修改。请在预检前核对累计目标步数。
+          </div>
+          <footer>
+            <button data-first onClick={() => ask(undefined)}>
+              取消
+            </button>
+            <button
+              disabled={t.locked || t.running}
+              onClick={() => {
+                t.prepare(replacement.run, replacement.step)
+                ask(undefined)
+              }}
+            >
+              替换参数
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      <div className="row train-head">
+        <h1>训练与样张对比</h1>
+        <div className="tabs" ref={indicator}>
+          <i className="marker" />
+          {['训练配置', '运行监控', '版本与样张'].map((name, i) => (
+            <button key={name} aria-pressed={tab === i} onClick={() => t.select(i)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      {t.offline ? (
+        <div role="alert" className="row">
+          连接中断 · 暂停更新<button onClick={() => t.read(true)}>重新连接</button>
+        </div>
+      ) : (
+        t.error && (
+          <div role="alert" className="row">
+            {t.error}
+            <button className="quiet" onClick={() => t.fail('')}>
+              知道了
+            </button>
+          </div>
+        )
+      )}
+      {!s ? (
+        <p>正在读取训练记录…</p>
+      ) : (
+        <>
+          <div hidden={tab !== 0}>
+            <Settings key={s.model_id} {...{ p, t, models, errors, go }} />
+          </div>
+          {tab === 1 &&
+            (r ? (
+              <Monitor key={r.run_id} run={r} locked={t.locked} resume={restore} stop={t.stop} />
+            ) : (
+              <div className="empty">
+                暂无运行记录<button onClick={() => t.select(0)}>返回配置</button>
+              </div>
+            ))}
+          <div hidden={tab !== 2}>
+            {(history || tab === 2) && s.runs.length > 0 ? (
+              <Compare
+                runs={s.runs}
+                locked={t.locked || t.running}
+                resume={restore}
+                refresh={() => t.read()}
+              />
+            ) : null}
+            {!r && <p>暂无版本，请先完成一次训练。</p>}
+          </div>
+          {footer &&
+            createPortal(
+              <>
+                {tab === 0 ? (
+                  <>
+                    <span className={t.dry ? 'warn' : ''}>
+                      {mode(t.dry)} ·{' '}
+                      {t.running
+                        ? '已有任务运行中'
+                        : t.report
+                          ? t.guarded
+                            ? '预检通过'
+                            : '请核对预检结果'
+                          : t.changed
+                            ? '需重新预检'
+                            : '等待预检'}
+                    </span>
+                    {t.changed && (
+                      <button disabled={!!busy} onClick={t.reset}>
+                        放弃参数修改
+                      </button>
+                    )}
+                    <button
+                      className={t.report ? '' : 'primary'}
+                      disabled={!enabled}
+                      onClick={inspect}
+                    >
+                      {busy === 'preflight' ? '正在预检…' : t.report ? '重新预检' : '运行预检'}
+                    </button>
+                    {(t.report || busy === 'start' || busy === 'resume') && (
+                      <button
+                        className="primary"
+                        disabled={!enabled || !t.guarded}
+                        onClick={t.start}
+                      >
+                        {busy
+                          ? '正在提交…'
+                          : resume
+                            ? '从第 ' + resume.step + ' 步续训' + (t.dry ? '演练' : '')
+                            : t.dry
+                              ? '开始演练'
+                              : '开始训练'}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {r && (
+                      <span>
+                        {mode(r.dry_run)} · {r.step} 步
+                      </span>
+                    )}
+                    <button onClick={() => t.select(0)}>返回配置</button>
+                    <button className="primary" onClick={() => t.select(tab === 1 ? 2 : 1)}>
+                      {tab === 1 ? '查看版本与样张' : '查看运行监控'}
+                    </button>
+                  </>
+                )}
+              </>,
+              footer,
+            )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function ExitTraining({
+  t,
+  close,
+  confirm,
+}: {
+  t: TrainingState
+  close: () => void
+  confirm: () => void
+}) {
+  const [id] = useState(t.run?.run_id)
+  const [waiting, wait] = useState(false)
+  const r = t.run
+  const different = id !== r?.run_id
+  useEffect(() => {
+    if (!waiting || t.busy) return
+    if (t.offline || different || t.locked || r?.status === 'running' || r?.status === 'failed') {
+      wait(false)
+      return
+    }
+    if (!active(r)) {
+      wait(false)
+      confirm()
+    }
+  }, [waiting, t.busy, t.offline, t.locked, r])
+  return (
+    <Dialog title="退出工作台" close={close} busy={waiting}>
+      <div className="body">
+        {t.changed && <p>本次参数修改尚未提交，退出将放弃这些更改。</p>}
+        {r && active(r) && (
+          <>
+            <b>{mode(r.dry_run)}</b>
+            <Recovery run={r} />
+          </>
+        )}
+        {different && <p role="alert">运行已变化，请返回监控核对。</p>}
+        {(t.offline || t.error) && (
+          <p role="alert">{t.offline ? '连接中断，请先核对运行状态。' : t.error}</p>
+        )}
+      </div>
+      <footer>
+        <button data-first disabled={waiting} onClick={close}>
+          留在工作台
+        </button>
+        <button
+          disabled={waiting || different || (t.locked && t.running)}
+          onClick={async () => {
+            if (!t.running) {
+              confirm()
+              return
+            }
+            if (r?.status === 'stopping' || (await t.stop())) wait(true)
+          }}
+        >
+          {waiting
+            ? '正在停止…'
+            : t.running
+              ? t.changed
+                ? '放弃修改并停止后退出'
+                : '停止后退出'
+              : '放弃并退出'}
+        </button>
+      </footer>
+    </Dialog>
+  )
+}

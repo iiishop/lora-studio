@@ -5,6 +5,7 @@ declare global {
     pywebview?: {
       api?: {
         enable_close_guard?: () => Promise<void>
+        set_title?: (name: string, dirty: boolean) => Promise<void>
         confirm_close?: () => Promise<void>
         choose_directory?: () => Promise<string | null>
       }
