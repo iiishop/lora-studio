@@ -7,6 +7,10 @@ export type Profile = Entry & {
 export type Registry = { tasks: Profile[]; models: Profile[] }
 export type Info = { name: string; trigger: string; task_type: string; base_model: string }
 export type Item = {
+  source_id: string
+  crop_id: string | null
+  legacy_full: boolean
+  has_results: boolean
   id: string
   filename: string
   region: number[] | null

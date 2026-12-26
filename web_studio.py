@@ -158,7 +158,37 @@ def desktop(url: str):
     def choose_file():
         return choose(webview.FileDialog.OPEN)
 
-    window.expose(choose_directory, choose_file)
+    guarded = Event()
+
+    def closing():
+        if guarded.is_set():
+            # Edge waits for the UI loop to complete JS. Release FormClosing first.
+            Thread(
+                target=window.run_js,
+                args=("window.dispatchEvent(new Event('studio-close-request'))",),
+                daemon=True,
+            ).start()
+            return False
+        return True
+
+    def enable_close_guard():
+        if window.get_current_url() != url + "/":
+            raise PermissionError("Local workbench only")
+        if not guarded.is_set():
+            window.events.closing += closing
+            guarded.set()
+
+    def confirm_close():
+        if window.get_current_url() != url + "/" or not guarded.is_set():
+            raise PermissionError("Local workbench only")
+        guarded.clear()
+        try:
+            window.destroy()
+        except Exception:
+            guarded.set()
+            raise
+
+    window.expose(choose_directory, choose_file, enable_close_guard, confirm_close)
     webview.start()
 
 

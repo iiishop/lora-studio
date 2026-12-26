@@ -158,7 +158,23 @@ def test_bridge(monkeypatch):
             calls.append(dialog)
             return ("sample",) if dialog == webview.FileDialog.OPEN else None
 
-        def expose(self, choose_directory, choose_file):
+        def expose(self, choose_directory, choose_file, enable_close_guard, confirm_close):
+            from webview.event import Event
+            self.events = type("Events", (), {"closing": Event(self, True)})()
+            from threading import Event as Signal
+            dispatched = Signal()
+            def dispatch(script):
+                calls.append(script)
+                dispatched.set()
+            self.run_js = dispatch
+            self.destroy = lambda: calls.append("closed")
+            enable_close_guard()
+            assert self.events.closing.set()
+            assert dispatched.wait(2)
+            assert "studio-close-request" in calls.pop()
+            confirm_close()
+            assert calls.pop() == "closed"
+            assert not self.events.closing.set()
             assert choose_directory() is None
             assert choose_file() == "sample"
             self.current = "https://example.org/"

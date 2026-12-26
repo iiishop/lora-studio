@@ -5,18 +5,18 @@ import json
 import os
 import sqlite3
 from contextlib import closing, contextmanager
-from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 import binding
 import studio_core as core
+import web_crops as crops
 from workbench import MossAdapter
 
 Text = Annotated[
@@ -70,6 +70,10 @@ class Patch(Input):
 
 
 class Asset(BaseModel):
+    source_id: str
+    crop_id: str | None
+    legacy_full: bool
+    has_results: bool
     id: str
     filename: str
     group: str
@@ -95,6 +99,11 @@ class Project(BaseModel):
     defaults: dict
     last_root: str
     items: list[Asset]
+
+
+class SavedFrame(BaseModel):
+    project: Project
+    frame: crops.Frame
 
 
 class Report(BaseModel):
@@ -226,6 +235,7 @@ def index_rows(data, pid):
         aid = digest(f"{pid}:{key}")
         # Tk adds a region by deep-copying the original row, including web_id.
         while aid in rows:
+            row.pop("web_crop_id", None)
             key = row["web_id"] = digest(f"{key}:{n}")
             aid = digest(f"{pid}:{key}")
         rows[aid] = row
@@ -326,6 +336,8 @@ def assets(data, task, pid):
         gid, root, name = mapping_key(row, data, pid)
         group_word = data.get("folder_maps", {}).get(root, {}).get(name, name)
         yield Asset(
+            source_id=crops.source_id(pid, row),
+            **crops.identity(aid, row),
             group_id=gid,
             group_word=group_word,
             id=aid,
@@ -412,6 +424,7 @@ def scan(data, root):
             row.update(
                 web_root=str(root),
                 web_id=uuid4().hex,
+                web_pending=True,
                 outfit=mapping.get(group, group) if group else "",
                 parts=parts,
             )
@@ -591,16 +604,59 @@ def project_routes(root, models, tasks):
         if row is None or Path(row["path"]).suffix.lower() not in core.EXT:
             raise HTTPException(404, "item_not_found")
         try:
-            image = core.item_photo(row)
-            image.thumbnail((320, 320))
-            buffer = BytesIO()
-            image.convert("RGB").save(buffer, "JPEG")
+            crops.registered(row)
+            return crops.response(core.item_photo(row), thumb=True)
         except (ValueError, OSError, Image.DecompressionBombError):
             raise HTTPException(404, "thumbnail_unavailable") from None
-        return Response(
-            buffer.getvalue(),
-            media_type="image/jpeg",
-            headers={"Cache-Control": "no-store"},
+
+    def source_data(pid, sid):
+        file = catalog.file(pid)
+        raw, data = read(file)
+        group = crops.source_rows(index_rows(data, pid), pid, sid)
+        return group, version(file, raw), data["config"]
+
+    @router.get("/{pid}/sources/{sid}")
+    def framing(pid: str, sid: str) -> crops.Frame:
+        group, rev, cfg = source_data(pid, sid)
+        image, token = crops.load_image(next(iter(group.values())))
+        return crops.frame(group, sid, rev, image.size, token, cfg)
+
+    @router.get("/{pid}/sources/{sid}/image")
+    def original(pid: str, sid: str, source_version: str):
+        group, _, _ = source_data(pid, sid)
+        image, _ = crops.load_image(next(iter(group.values())), source_version)
+        return crops.response(image)
+
+    @router.get("/{pid}/sources/{sid}/thumbnail")
+    def source_thumb(pid: str, sid: str):
+        group, _, _ = source_data(pid, sid)
+        image, _ = crops.load_image(next(iter(group.values())))
+        return crops.response(image, thumb=True)
+
+    @router.put("/{pid}/sources/{sid}/crops")
+    def save_frame(pid: str, sid: str, body: crops.Replace) -> SavedFrame:
+        with catalog.writer():
+            file, raw, data = current(pid, body.version)
+            rows = index_rows(data, pid)
+            group = crops.source_rows(rows, pid, sid)
+            image, token = crops.load_image(
+                next(iter(group.values())), body.source_version
+            )
+            crops.replace(data, rows, group, body, image.size)
+            updated = crops.source_rows(index_rows(data, pid), pid, sid)
+            frame = crops.frame(
+                updated, sid, body.version, image.size, token, data["config"]
+            )
+            project = commit(file, data, raw)
+            frame.version = project.version
+            return SavedFrame(project=project, frame=frame)
+
+    @router.get("/{pid}/crops/{crop_id}/image")
+    def preview(pid: str, crop_id: str, crop_version: str, target: crops.Target):
+        _, data = read(catalog.file(pid))
+        image = crops.sample(
+            index_rows(data, pid), data["config"], crop_id, crop_version, target
         )
+        return crops.response(image)
 
     return router
