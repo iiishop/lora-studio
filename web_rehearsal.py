@@ -25,7 +25,9 @@ def main(folder, state):
     items = json.loads((folder / "images.json").read_bytes())
     sources = {}
     for file in sorted((folder / "data").rglob("*.png")):
-        sources.setdefault(items[int(file.stem)]["outfit"] or "通用", file)
+        # Match flow_exam.skins, including the empty key for the public subject.
+        subject_id = (items[int(file.stem)]["outfit"] or "").strip()
+        sources.setdefault(subject_id, file)
     side = cfg["side"]
     tick = max(1, count // 80)
     for step in range(1, count + 1):
@@ -35,8 +37,7 @@ def main(folder, state):
         absolute = offset + step
         if not step % cfg["every"] or step == count:
             for i, q in enumerate(cfg.get("exam_rows", [])):
-                subject = q["label"].rsplit(" · ", 2)[0]
-                with Image.open(sources[subject]) as photo:
+                with Image.open(sources[q["subject_id"]]) as photo:
                     image = ImageOps.pad(photo.convert("RGB"), (side, side))
                 draw = ImageDraw.Draw(image)
                 draw.rectangle((0, 0, side, 34), fill="#24212e")
