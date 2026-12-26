@@ -1,0 +1,15 @@
+[general]
+resolution = [512, 512]
+enable_bucket = true
+min_bucket_reso = 256
+max_bucket_reso = 1024
+bucket_reso_steps = 64
+caption_extension = ".txt"
+flip_aug = false
+
+[[datasets]]
+batch_size = 1
+
+  [[datasets.subsets]]
+  image_dir = "F:/Program/MossTrain/data/smoke"
+  num_repeats = 1
