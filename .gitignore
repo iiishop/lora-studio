@@ -12,6 +12,7 @@ __pycache__/
 projects/
 backups/
 checks/
+!scripts/checks/
 output/
 data/
 models/

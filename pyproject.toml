@@ -15,5 +15,7 @@ desktop = ["pywebview>=6,<7"]
 dev = ["pywebview>=6,<7", "pytest>=8,<10", "tkinterdnd2>=0.4"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
 python_files = ["test_*.py"]
-addopts = "--ignore=test_load_dit.py --ignore=test_load_te.py --ignore=test_load_te2.py"
+addopts = "--ignore=tests/test_load_dit.py --ignore=tests/test_load_te.py --ignore=tests/test_load_te2.py"
