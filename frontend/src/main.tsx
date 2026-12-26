@@ -4,5 +4,22 @@ import App from './App'
 import './style.css'
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><App /></StrictMode>,
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)
+
+document.addEventListener(
+  'keydown',
+  () => {
+    document.body.dataset.keyboard = 'true'
+  },
+  true,
+)
+document.addEventListener(
+  'pointerdown',
+  () => {
+    delete document.body.dataset.keyboard
+  },
+  true,
 )
