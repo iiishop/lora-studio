@@ -104,3 +104,20 @@ it('declining deletion of a reviewed region preserves history and sends no write
   expect(fetch).not.toHaveBeenCalled()
   confirm.mockRestore()
 })
+it('keeps the final inset while a translated selection is dirty', () => {
+  const base = { ...row, ratio: '1:1', box: [0.2, 0, 0.8, 1] as typeof row.box }
+  const crop = {
+    ...base,
+    has_results: false,
+    excluded: false,
+    item_id: 'i',
+    crop_version: 'v',
+    legacy_full: false,
+    vision: [1024, 1024],
+    train: [512, 512],
+    effective_box: [0.2, 0.2, 0.8, 0.8] as typeof row.box,
+  }
+  const s = new Session('p', { ...frame, crops: [crop] }, row.crop_id, vi.fn(), vi.fn())
+  const moved = { x: 25, y: 0, w: 60, h: 100 }
+  expect(s.effective(base, moved)).toEqual({ x: 25, y: 20, w: 60, h: 60 })
+})

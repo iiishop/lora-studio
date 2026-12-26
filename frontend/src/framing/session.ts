@@ -1,5 +1,5 @@
 import { endpoint, request, Problem, type Project } from '../projects'
-import type { Box } from './geometry'
+import { pixels, type Box, type Rect } from './geometry'
 export type Selection = { crop_id: string; box: Box; ratio: string; res: number; from_id?: string }
 export type Crop = Selection & {
   item_id: string
@@ -53,6 +53,19 @@ export class Session {
       active: frame.crops.find((c) => c.crop_id === active)?.crop_id ?? frame.crops[0]?.crop_id,
     }
   }
+  get leaving() {
+    return !!this.next && !this.failure
+  }
+  // Translation preserves the server's inset, including pixel rounding and legacy focus.
+  effective(row: Selection, outer: Rect): Rect {
+    const crop = this.frame.crops.find((c) => c.crop_id === row.crop_id)
+    if (!crop || crop.ratio !== row.ratio || crop.res !== row.res) return outer
+    const size = { w: this.frame.width, h: this.frame.height }
+    const original = pixels(crop.box, size)
+    if (original.w !== outer.w || original.h !== outer.h) return outer
+    const actual = pixels(crop.effective_box, size)
+    return { ...actual, x: actual.x + outer.x - original.x, y: actual.y + outer.y - original.y }
+  }
   select(active: string) {
     this.current = { ...this.current, active }
     this.render()
@@ -73,12 +86,13 @@ export class Session {
     return true
   }
   edit(rows: Selection[], active?: string, delay = false) {
-    if (!this.allow(rows)) return
+    if (this.leaving || !this.allow(rows)) return
     if (!delay || !this.timer) this.past = [...this.past.slice(-49), this.current]
     this.future = []
     this.put({ rows, active }, delay)
   }
   undo(redo = false) {
+    if (this.leaving) return
     const stack = redo ? this.future : this.past
     if (stack.length && !this.allow(stack.at(-1)!.rows)) return
     const target = stack.pop()
@@ -97,6 +111,7 @@ export class Session {
   }
   leave(fn: () => void) {
     this.next = fn
+    this.render()
     this.flush()
   }
   stay() {

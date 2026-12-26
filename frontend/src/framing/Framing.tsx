@@ -11,7 +11,7 @@ import { PanelLeft, Filter } from 'lucide-react'
 import { Dialog } from '../common'
 import { type View } from '../Materials'
 import { request, endpoint, type Item, type Project } from '../projects'
-import { Canvas, type Memory } from './Canvas'
+import { Canvas, type DraftRect, type Memory } from './Canvas'
 import { Coordinates, Inspector, group } from './Inspector'
 import { normalize, pixels, type Rect } from './geometry'
 import { Session, sourcePath, type Frame, type Selection, type Receipt } from './session'
@@ -51,13 +51,13 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
     [refresh, reload] = useReducer((n) => n + 1, 0)
   const [review, reopen] = useReducer((n) => n + 1, 0)
   const [preview, previewState] = useState('')
-  const [draft, show] = useState<Rect>(),
+  const [draft, show] = useState<DraftRect>(),
     [ratio, setRatio] = useState('原比例')
   const [form, open] = useState<'new' | 'edit'>(),
     [legacy, ask] = useState<Selection>()
   const [, update] = useReducer((n) => n + 1, 0)
   const restoreFocus = useRef(false)
-  const focus = useRef<((r: Selection) => void) | null>(null),
+  const focus = useRef<((r: Selection, smooth?: boolean) => void) | null>(null),
     rail = useRef<HTMLDivElement>(null)
   const items = all.get(sid) ?? []
   const ids = useMemo(
@@ -138,7 +138,9 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
     )
       selectedButton?.focus()
   }, [sid, filter, compact, expanded, s])
+  const blocked = useRef(false)
   useLayoutEffect(() => {
+    blocked.current = !!(form || legacy || draft)
     status(
       s?.failure
         ? '未保存 · 待核对'
@@ -157,7 +159,10 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
           return
         }
         if (s?.failure && !document.querySelector('dialog[open]')) reopen()
-        if (s) s.leave(fn)
+        if (s)
+          s.leave(() => {
+            if (!blocked.current && s.frame.source_id === sid) fn()
+          })
         else fn()
       },
       pending: () => !!(s?.dirty || draft || form || legacy),
@@ -198,6 +203,7 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
     )
   }
   function insert(next: Selection) {
+    if (s!.leaving) return
     if (s!.frame.crops.some((c) => c.legacy_full && rows.some((r) => r.crop_id === c.crop_id)))
       ask(next)
     else s!.edit([...rows, next], next.crop_id)
@@ -261,10 +267,10 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
     <Inspector
       {...{ s, items, draft, source, add, remove, copy, previewState }}
       update={edit}
-      coordinates={() => open('edit')}
-      focus={(r) => {
+      coordinates={() => !s.leaving && open('edit')}
+      focus={(r, smooth) => {
         inspect(false)
-        focus.current?.(r)
+        focus.current?.(r, smooth)
       }}
     />
   )
@@ -339,7 +345,7 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
           {...{ s, memory, add, draft, show, remove, page, focus, retry, back, ratio, setRatio }}
           update={edit}
           url={source}
-          coordinates={() => open('new')}
+          coordinates={() => !s.leaving && open('new')}
           inspect={() => inspect(true)}
         />
       ) : (

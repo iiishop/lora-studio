@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ArrowDown, Copy, Trash2, Check, Expand } from 'lucide-react'
 import { Dialog } from '../common'
 import { endpoint, type Item } from '../projects'
-import { number } from './Canvas'
+import { number, type DraftRect } from './Canvas'
 import { ratios, type Session, type Selection } from './session'
 import { pixels, type Size, type Rect } from './geometry'
 export const group = (x: Item) => (x.shared ? '公共源图' : x.source_group || x.word || '主素材集')
@@ -60,7 +60,15 @@ export function Coordinates({
     </Dialog>
   )
 }
-function Preview({ src, status }: { src: string; status: (v: string) => void }) {
+function Preview({
+  src,
+  status,
+  title,
+}: {
+  title: string
+  src: string
+  status: (v: string) => void
+}) {
   const [ready, set] = useState<boolean>(),
     [large, enlarge] = useState(false)
   useLayoutEffect(() => {
@@ -85,7 +93,7 @@ function Preview({ src, status }: { src: string; status: (v: string) => void }) 
         {ready ? <Expand /> : <span>正在生成裁切预览</span>}
       </button>
       {large && (
-        <Dialog title="打标模型实际可见裁切图" close={() => enlarge(false)}>
+        <Dialog title={title} close={() => enlarge(false)}>
           <img className="expanded-crop" alt="放大裁切图" src={src} />
         </Dialog>
       )}
@@ -114,13 +122,13 @@ export function Inspector({
 }: {
   s: Session
   items: Item[]
-  draft?: Rect
+  draft?: DraftRect
   source: string
   update: (r: Selection) => void
   add: (r: Rect) => void
   remove: () => void
   coordinates: () => void
-  focus: (r: Selection) => void
+  focus: (r: Selection, smooth?: boolean) => void
   copy: () => void
   previewState: (v: string) => void
 }) {
@@ -128,7 +136,8 @@ export function Inspector({
     i = rows.findIndex((r) => r.crop_id === active),
     row = rows[i]
   const image = { w: s.frame.width, h: s.frame.height }
-  const rect = draft ?? (row && pixels(row.box, image))
+  const outer = draft ?? (row && pixels(row.box, image))
+  const rect = draft?.fresh ? draft : row && s.effective(row, outer)
   const receipt = !s.dirty && !draft ? s.frame.crops.find((c) => c.crop_id === active) : undefined
   const [target, choose] = useState('vision')
   const list = useRef<HTMLDivElement>(null)
@@ -155,7 +164,7 @@ export function Inspector({
       '&target=' +
       target
   return (
-    <section className="crop-info">
+    <section className="crop-info" inert={s.leaving}>
       <h2>
         选区 <small>{rows.length}</small>
       </h2>
@@ -163,9 +172,9 @@ export function Inspector({
         {rows.map((r, index) => (
           <button
             key={r.crop_id}
-            aria-pressed={i === index}
+            aria-pressed={!draft?.fresh && i === index}
             onClick={() => s.select(r.crop_id)}
-            onDoubleClick={() => focus(r)}
+            onDoubleClick={() => focus(r, true)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault()
@@ -232,69 +241,87 @@ export function Inspector({
       {receipt?.excluded ? (
         <div className="crop-preview">已排除，不参与打标与训练</div>
       ) : src ? (
-        <Preview status={previewState} key={src} src={src} />
+        <Preview
+          title={target === 'train' ? '训练输出' : '打标模型实际可见裁切图'}
+          status={previewState}
+          key={src}
+          src={src}
+        />
       ) : (
         <div className="crop-preview">
           {rect ? (
             <svg viewBox={[rect.x, rect.y, rect.w, rect.h].join(' ')}>
-              <image href={source} width={image.w} height={image.h} />
+              <svg
+                style={{ width: rect.w, height: rect.h }}
+                x={rect.x}
+                y={rect.y}
+                width={rect.w}
+                height={rect.h}
+                overflow="hidden"
+              >
+                <image href={source} x={-rect.x} y={-rect.y} width={image.w} height={image.h} />
+              </svg>
             </svg>
           ) : (
             <small>确认选区后显示实际裁切图</small>
           )}
         </div>
       )}
-      {row && (
-        <>
-          <div>
-            <b>
-              选区 {number(i)} · {owner(row)}
-            </b>
-            {receipt && !receipt.excluded && (
-              <p>
-                {(target === 'vision' ? receipt.vision : receipt.train).join(' × ')} px ·{' '}
-                {aspect(target === 'vision' ? receipt.vision : receipt.train)}
-                <br />
-                训练输出 {receipt.train.join(' × ')}
-              </p>
-            )}
-          </div>
-          <label>
-            输出目标
-            <select value={target} onChange={(e) => choose(e.target.value)}>
-              <option value="vision">视觉 API</option>
-              <option value="blip">BLIP</option>
-              <option value="train">训练</option>
-            </select>
-          </label>
-          <label>
-            取景比例
-            <select value={row.ratio} onChange={(e) => update({ ...row, ratio: e.target.value })}>
-              {ratios.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            目标尺寸
-            <select
-              value={row.res}
-              onChange={(e) => update({ ...row, res: Number(e.target.value) })}
-            >
-              {Array.from({ length: 81 }, (_, i) => 256 + i * 16).map((n) => (
-                <option key={n} value={n}>
-                  {n} px
-                </option>
-              ))}
-            </select>
-          </label>
-          <button onClick={coordinates}>
-            精调坐标 · {rect.w} × {rect.h}
-          </button>
-          <button onClick={() => update({ ...row, box: [0, 0, 1, 1], ratio: '原比例' })}>
-            仅将选区 {number(i)} 重置为整图
-          </button>
-        </>
+      {draft?.fresh ? (
+        <b>新选区 {number(rows.length)} · 草稿</b>
+      ) : (
+        row && (
+          <>
+            <div>
+              <b>
+                选区 {number(i)} · {owner(row)}
+              </b>
+              {receipt && !receipt.excluded && (
+                <p>
+                  {(target === 'vision' ? receipt.vision : receipt.train).join(' × ')} px ·{' '}
+                  {aspect(target === 'vision' ? receipt.vision : receipt.train)}
+                  <br />
+                  训练输出 {receipt.train.join(' × ')}
+                </p>
+              )}
+            </div>
+            <label>
+              输出目标
+              <select value={target} onChange={(e) => choose(e.target.value)}>
+                <option value="vision">视觉 API</option>
+                <option value="blip">BLIP</option>
+                <option value="train">训练</option>
+              </select>
+            </label>
+            <label>
+              取景比例
+              <select value={row.ratio} onChange={(e) => update({ ...row, ratio: e.target.value })}>
+                {ratios.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              目标尺寸
+              <select
+                value={row.res}
+                onChange={(e) => update({ ...row, res: Number(e.target.value) })}
+              >
+                {Array.from({ length: 81 }, (_, i) => 256 + i * 16).map((n) => (
+                  <option key={n} value={n}>
+                    {n} px
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button onClick={coordinates}>
+              精调坐标 · {outer.w} × {outer.h}
+            </button>
+            <button onClick={() => update({ ...row, box: [0, 0, 1, 1], ratio: '原比例' })}>
+              仅将选区 {number(i)} 重置为整图
+            </button>
+          </>
+        )
       )}
     </section>
   )

@@ -13,6 +13,7 @@ import {
   type Size,
 } from './geometry'
 import { ratios, type Session, type Selection } from './session'
+export type DraftRect = Rect & { fresh: boolean }
 type Gesture = {
   id: number
   edge: string
@@ -48,11 +49,11 @@ export function Canvas({
   memory: Memory
   add: (box: Rect) => void
   update: (r: Selection, delay?: boolean) => void
-  draft?: Rect
-  show: (r?: Rect) => void
+  draft?: DraftRect
+  show: (r?: DraftRect) => void
   remove: () => void
   page: (n: number) => void
-  focus: RefObject<((r: Selection) => void) | null>
+  focus: RefObject<((r: Selection, smooth?: boolean) => void) | null>
   retry: () => void
   back: () => void
   coordinates: () => void
@@ -119,9 +120,9 @@ export function Canvas({
     hold(false)
   }
   useLayoutEffect(() => {
-    focus.current = (r) => {
+    focus.current = (r, smooth = false) => {
       previous.current = memory.cam ?? null
-      center(pixels(r.box, image), true)
+      center(pixels(r.box, image), smooth)
       el.current?.focus()
     }
     const node = el.current!
@@ -198,12 +199,9 @@ export function Canvas({
       box:
         edge === 'new' || !row
           ? { x, y, w: 0, h: 0 }
-          : pixels(
-              edge === 'move' || s.dirty
-                ? row.box
-                : (s.frame.crops.find((c) => c.crop_id === row.crop_id)?.effective_box ?? row.box),
-              image,
-            ),
+          : edge === 'move'
+            ? pixels(row.box, image)
+            : s.effective(row, pixels(row.box, image)),
     }
   }
   function track(e: PointerEvent, end = false) {
@@ -226,7 +224,7 @@ export function Canvas({
       a / b,
     )
     if (!end) {
-      show(rect.w && rect.h ? rect : undefined)
+      show(rect.w && rect.h ? { ...rect, fresh: d.edge === 'new' } : undefined)
       return
     }
     show(undefined)
@@ -269,7 +267,7 @@ export function Canvas({
     )
   }
   return (
-    <section className="artboard">
+    <section className="artboard" inert={s.leaving}>
       <div className="tools">
         {button(
           '新建选区 N',
@@ -323,7 +321,8 @@ export function Canvas({
         onPointerCancel={cancel}
         onBlur={cancel}
         onDoubleClick={(e) => {
-          if (current && (e.target as HTMLElement).closest('[data-crop]')) focus.current?.(current)
+          if (current && (e.target as HTMLElement).closest('[data-crop]'))
+            focus.current?.(current, true)
         }}
         onKeyUp={(e) => {
           if (e.key === ' ') hold(false)
@@ -382,12 +381,11 @@ export function Canvas({
             />
             {ready &&
               rows.map((r, i) => {
-                const selected = r.crop_id === active
-                const crop = !s.dirty && s.frame.crops.find((c) => c.crop_id === r.crop_id)
-                const moving = selected && draft && drag.current?.edge !== 'new'
+                const selected = !draft?.fresh && r.crop_id === active
+                const moving = selected && !!draft
                 const outer = moving ? draft : pixels(r.box, image)
-                const inset = !moving && crop && crop.effective_box.some((v, i) => v !== r.box[i])
-                const actual = inset && crop ? pixels(crop.effective_box, image) : outer
+                const actual = s.effective(r, outer)
+                const inset = actual.w !== outer.w || actual.h !== outer.h
                 return (
                   <div key={r.crop_id}>
                     {inset && <div className="outer-box" style={position(outer)} />}
@@ -413,8 +411,10 @@ export function Canvas({
                   </div>
                 )
               })}
-            {draft && drag.current?.edge === 'new' && (
-              <div className="region active moving" style={position(draft)} />
+            {draft?.fresh && (
+              <div className="region active moving" style={position(draft)}>
+                <span>{number(rows.length)} · 草稿</span>
+              </div>
             )}
           </>
         )}
