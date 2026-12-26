@@ -18,6 +18,7 @@ import {
 } from './model'
 
 type Props = {
+  focusEditor: boolean
   state: State
   row: Row
   settings: Settings
@@ -37,6 +38,7 @@ type Props = {
   frame: () => void
 }
 export function Review({
+  focusEditor,
   state,
   row,
   settings,
@@ -82,6 +84,12 @@ export function Review({
     window.addEventListener('resize', reveal)
     return () => window.removeEventListener('resize', reveal)
   }, [row.crop_id, filter, group])
+  const editor = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (!focusEditor || !editor.current) return
+    editor.current.focus({ preventScroll: true })
+    editor.current.scrollIntoView?.({ block: 'center' })
+  }, [focusEditor])
   const filtered = rows.filter(
     (x) => (!group || group === x.group) && (filter === '全部' || states(x).includes(filter)),
   )
@@ -176,6 +184,7 @@ export function Review({
           </button>
         </div>
         <textarea
+          ref={editor}
           rows={4}
           aria-label={slot + '档正文'}
           value={texts[slot] ?? ''}

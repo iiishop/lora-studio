@@ -297,11 +297,16 @@ dialog:has(.duplicate-grid) {
   margin-right: auto;
   overflow-wrap: anywhere;
 }
+/* Keep the impact summary outside the scrollport, including short dialogs. */
+dialog[open]:has(> .compare-impact) {
+  display: flex;
+}
+dialog:has(> .compare-impact) > .body {
+  min-height: min(7rem, 45dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 @media (max-height: 32rem), (max-width: 36rem) {
-  dialog[open]:has(.duplicate-grid) {
-    display: block;
-    overflow: auto;
-  }
   dialog:has(.duplicate-grid) :is(.body, footer, header) {
     padding: 10px 14px;
   }
@@ -330,19 +335,4 @@ dialog:has(.duplicate-grid) {
 }
 .hardware-detail .advice button.quiet {
   margin-left: auto;
-}
-@media (max-height: 32rem), (max-width: 36rem) {
-  .compare-impact {
-    position: sticky;
-    bottom: 0;
-    background: var(--work);
-  }
-  .duplicate-grid label {
-    scroll-margin-bottom: 7rem;
-  }
-}
-@media (max-height: 17rem), (max-width: 27rem) {
-  .compare-impact {
-    position: static;
-  }
 }

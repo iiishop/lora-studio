@@ -480,6 +480,7 @@ function Workspace({
         >
           {review ? (
             <Review
+              focusEditor={!!view.reviewVersion}
               {...{
                 state,
                 row,

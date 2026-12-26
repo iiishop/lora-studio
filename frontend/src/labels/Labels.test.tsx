@@ -431,7 +431,7 @@ it('opens the exact crop and conflict from diagnostics even with matching filena
   expect((await screen.findByRole('button', { name: /框 2/ })).getAttribute('aria-pressed')).toBe(
     'true',
   )
-  expect(screen.getByLabelText('短档正文')).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByLabelText('短档正文'))
   open()
   fireEvent.click(await screen.findByText(/调解「blue」/))
   const target = await screen.findByText('归一结果 · blue')

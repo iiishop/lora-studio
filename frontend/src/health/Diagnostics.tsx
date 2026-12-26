@@ -212,6 +212,10 @@ function Compare({
                             type="checkbox"
                             aria-label={'排除第 ' + number + ' 项'}
                             checked={ids.includes(item.id)}
+                            onFocus={(e) => {
+                              if (e.currentTarget.matches(':focus-visible'))
+                                e.currentTarget.closest('label')?.scrollIntoView?.({ block: 'nearest' })
+                            }}
                             disabled={busy || failed}
                             onChange={(e) =>
                               check(
