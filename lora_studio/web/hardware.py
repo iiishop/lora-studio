@@ -80,6 +80,43 @@ def gpu():
     }
 
 
+def planning_probe():
+    """Bound nvidia-smi work during progress polling. Real starts always probe afresh."""
+    from collections import deque
+    from threading import Lock
+    from time import monotonic
+
+    samples = deque(maxlen=3)
+    lock = Lock()
+
+    def read():
+        with lock:
+            now = monotonic()
+            if samples and now - samples[-1][0] < 2:
+                return samples[-1][1]
+            device = gpu()
+            if not device:
+                samples.clear()
+                samples.append((monotonic(), None, 0))
+                return None
+            if samples:
+                stamp, last, _ = samples[-1]
+                if (
+                    now - stamp > 10
+                    or not last
+                    or any(
+                        last[k] != device[k] for k in ("name", "total_mib", "driver")
+                    )
+                ):
+                    samples.clear()
+            snapshot = device.copy()
+            samples.append((monotonic(), snapshot, device["free_mib"]))
+            snapshot["free_mib"] = min(s[2] for s in samples)
+            return snapshot
+
+    return read
+
+
 def simulated(key):
     if key == "none":
         return None
@@ -213,7 +250,7 @@ def routes(catalog, models, read, mock):
     from lora_studio.web.web_training import fields, normalize
 
     router = APIRouter(prefix="/api/hardware")
-    if mock not in (None, "none", "6", "8", "12", "busy12", "24"):
+    if mock not in (None, "none", "6", "8", "12", "busy12", "16", "24"):
         raise ValueError("unknown hardware profile")
 
     def context(pid):

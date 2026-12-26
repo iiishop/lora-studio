@@ -44,3 +44,6 @@ runs/
 secrets.*
 project.json
 docs/evidence/
+!lora_studio/web/models/
+local-profiles/
+musubi-tuner/

@@ -27,7 +27,10 @@ def errors(plan):
 
 
 def test_gates(tmp_path):
-    with serve(create_app(projects=tmp_path / "projects")) as host:
+    from lora_studio.web.workbench import builtin_models, ModelProfile
+    models = builtin_models()
+    models.register(ModelProfile("future", "Future"))
+    with serve(create_app(projects=tmp_path / "projects", models=models)) as host:
         api = host + "/api/projects"
         p = ok(create(api, tmp_path / "demo"))
         url = api + "/" + p["id"] + "/training"
@@ -37,7 +40,7 @@ def test_gates(tmp_path):
         assert "dry_run" in errors(ok(write(url, payload, "/preflight")))
         payload["dry_run"] = False
         assert "items" in errors(ok(write(url, payload, "/preflight")))
-        p = ok(change(api, p, base_model="pony"))
+        p = ok(change(api, p, base_model="future"))
         assert write(url, payload, "/preflight").status_code == 409
         assert state(url)["params"] == {}
         payload.update(version=p["version"], params={})

@@ -200,7 +200,7 @@ def test_group_mapping_and_metadata(api, tmp_path):
     assert ok(requests.get(api + "/" + p["id"])) == p
     assert change(api, p, base_model="missing").status_code == 422
     assert change(api, p, directory=str(root)).status_code == 422
-    assert ok(change(api, p, base_model="sdxl"))["defaults"] == {}
+    assert ok(change(api, p, base_model="sdxl"))["defaults"]["res"] == 1024
 
 
 def test_external_edit_and_invalid_origin(api, tmp_path):
