@@ -248,13 +248,16 @@ def resolve_assignments(selections, old, deleted, base, source):
         for key in TopologicalSorter(graph).static_order():
             if key in old:
                 continue
-            if key not in graph:  # Implicit predecessor outside this source and PUT.
-                raise HTTPException(422, "invalid_origin_crop")
             if key in deleted:
+                # A removed parent can supply assignment without being restored.
+                # Only replace() consumes records for explicitly submitted rows.
                 saved = deleted[key]
                 if saved["source"] != source:
-                    raise HTTPException(422, "invalid_crop_id")
+                    detail = "invalid_crop_id" if key in graph else "invalid_origin_crop"
+                    raise HTTPException(422, detail)
                 origins[key] = saved["assignment"]
+            elif key not in graph:
+                raise HTTPException(422, "invalid_origin_crop")
             elif graph[key]:
                 origins[key] = origins[graph[key][0]]
             else:

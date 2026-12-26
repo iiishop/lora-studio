@@ -343,9 +343,7 @@ def test_undo_scoped_to_source_and_distinct_from_copy(api, tmp_path):
     assert again["project"]["items"][2]["word"] == "second"
 
 
-@pytest.mark.parametrize("excluded", [True, False])
-@pytest.mark.parametrize("mode", ["serial", "batched", "undo"])
-def test_copy_chain_assignment(api, tmp_path, excluded, mode):
+def assigned_crops(api, tmp_path, excluded):
     src, _, frame = setup_frame(api, tmp_path)
     a, b, c = crop(), crop(0.25), crop(0.5)
     original = [a, b, c]
@@ -376,6 +374,14 @@ def test_copy_chain_assignment(api, tmp_path, excluded, mode):
     data["items"][1]["caption"] = "reviewed"
     file.write_text(json.dumps(data))
     frame = ok(requests.get(api + src))
+    return src, file, frame, original
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+@pytest.mark.parametrize("mode", ["serial", "batched", "undo"])
+def test_copy_chain_assignment(api, tmp_path, excluded, mode):
+    src, file, frame, original = assigned_crops(api, tmp_path, excluded)
+    a, b, c = original
     copies = []
     parent = b
     for _ in range(3):
@@ -446,3 +452,73 @@ def test_copy_before_new_parent_keeps_pending_caption_on_parent(api, tmp_path):
     copy, original = saved["project"]["items"]
     assert original["has_results"] and not copy["has_results"]
     assert copy["excluded"] and copy["word"] == "second"
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+@pytest.mark.parametrize("saves", range(8), ids=lambda n: f"save-{n:03b}")
+def test_deleted_origin_save_boundaries(api, tmp_path, excluded, saves):
+    src, file, frame, (a, b, c) = assigned_crops(api, tmp_path, excluded)
+    d = dict(crop(0.25), from_id=b["crop_id"])
+    # Each bit enables a separate save after delete, undo or copy respectively.
+    for bit, rows in [(4, [a, c]), (2, [a, b, c]), (1, [a, b, c, d])]:
+        if saves & bit:
+            frame = ok(put(api, src, frame, rows, confirm_delete=True))["frame"]
+    if saves & 1:
+        d.pop("from_id")  # D already persisted.
+    ok(put(api, src, frame, [a, c, d], confirm_delete=True))
+    reopened = ok(write(api, {"directory": str(file.parent)}, "/open"))
+    assert [i["crop_id"] for i in reopened["items"]] == [
+        r["crop_id"] for r in (a, c, d)
+    ]
+    copy = reopened["items"][2]
+    assert copy["word"] == "second" and copy["shared"] is not excluded
+    assert copy["excluded"] is excluded and not copy["has_results"]
+    saved = ok(requests.get(api + src))["crops"][2]
+    for target in ("vision", "blip", "train"):
+        assert sample(api, src, saved, target).status_code == (409 if excluded else 200)
+
+
+def test_deleted_origin_read_only_until_restore(api, tmp_path):
+    src, file, frame, (a, b, c) = assigned_crops(api, tmp_path, True)
+    original = frame["crops"][1]
+    frame = ok(put(api, src, frame, [a, c], confirm_delete=True))["frame"]
+
+    def history():
+        return json.loads(file.read_bytes())["config"]["workflow"]["workbench"][
+            "deleted_crops"
+        ]
+
+    before = history()
+    d = dict(crop(), from_id=b["crop_id"])
+    e = dict(crop(), from_id=d["crop_id"])
+    copied = ok(put(api, src, frame, [a, c, e, d]))
+    assert history() == before and b["crop_id"] in before
+    assert sample(api, src, original).status_code == 404
+    for item in copied["project"]["items"][2:]:
+        assert item["excluded"] and item["word"] == "second" and not item["has_results"]
+    restored = ok(put(api, src, copied["frame"], [a, b, c, e, d]))
+    assert b["crop_id"] not in history()
+    item = restored["project"]["items"][1]
+    assert item["excluded"] and item["word"] == "second" and not item["has_results"]
+    assert restored["frame"]["crops"][1]["crop_version"] != original["crop_version"]
+
+
+def test_foreign_deleted_origin_rejects_whole_batch(api, tmp_path):
+    src, path, frame = setup_frame(api, tmp_path)
+    a, b = crop(), crop(0.5)
+    p = ok(put(api, src, frame, [a, b]))["project"]
+    other = path.parent / "other" / path.name
+    other.parent.mkdir()
+    other.write_bytes(path.read_bytes())
+    p = ok(scan(api, p, path.parent))["project"]
+    second = f"/{p['id']}/sources/{p['items'][-1]['source_id']}"
+    ok(put(api, src, ok(requests.get(api + src)), [a]))
+    frame = ok(requests.get(api + second))
+    file = tmp_path / "demo/project.json"
+    before = file.read_bytes()
+    response = put(api, second, frame, [crop(), dict(crop(), from_id=b["crop_id"])])
+    assert (
+        response.status_code == 422
+        and response.json()["detail"] == "invalid_origin_crop"
+    )
+    assert file.read_bytes() == before
