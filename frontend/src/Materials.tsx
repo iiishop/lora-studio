@@ -225,15 +225,35 @@ function Grid({ p, d, word, view, busy, edit }: Props) {
   function move(e: KeyboardEvent) {
     const tile = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')
     if (!tile) return
-    const cols = getComputedStyle(tile.closest('.tiles')!).gridTemplateColumns.split(' ').length
     const i = rows.findIndex((r) => r.id === tile.dataset.id)
+    // Each group starts a new grid row, including after a short final row.
+    function vertical(direction: -1 | 1, cols: number) {
+      let start = 0
+      for (let g = 0; g < groups.length; g++) {
+        const end = start + groups[g].length
+        if (i < end) {
+          const col = (i - start) % cols
+          const next = i - col + direction * cols
+          if (next >= start && next < end) return Math.min(next + col, end - 1)
+          const adjacent = groups[g + direction]
+          if (!adjacent) return i
+          if (direction === 1) return end + Math.min(col, adjacent.length - 1)
+          const lastWidth = ((adjacent.length - 1) % cols) + 1
+          return start - lastWidth + Math.min(col, lastWidth - 1)
+        }
+        start = end
+      }
+      return i
+    }
     const to: Record<string, number> = {
       Home: 0,
       End: rows.length - 1,
       ArrowLeft: i - 1,
       ArrowRight: i + 1,
-      ArrowDown: i + cols,
-      ArrowUp: i - cols,
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const cols = getComputedStyle(tile.closest('.tiles')!).gridTemplateColumns.split(' ').length
+      to[e.key] = vertical(e.key === 'ArrowDown' ? 1 : -1, cols)
     }
     if (e.key in to) {
       e.preventDefault()

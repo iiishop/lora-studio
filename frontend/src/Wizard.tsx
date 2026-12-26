@@ -58,23 +58,46 @@ export function Wizard({
     invalid('')
     dirty(true)
   }
+  const resume = useRef<HTMLButtonElement>(null)
+  const previous = useRef<HTMLElement | null>(null)
   function cancel() {
     if (confirm) ask(false)
-    else if (touched) ask(true)
-    else close()
+    else if (touched) {
+      previous.current = document.activeElement as HTMLElement
+      ask(true)
+    } else close()
+  }
+  function scroller() {
+    const el = body.current!
+    return getComputedStyle(el).overflowY === 'visible' ? el.closest('dialog')! : el
+  }
+  function focusField(field: HTMLElement | null) {
+    if (!field) return
+    field.focus({ preventScroll: true })
+    const label = field.closest('label') || field
+    label.scrollIntoView?.({ block: 'nearest' })
   }
   useLayoutEffect(() => {
     const el = body.current!
-    el.scrollTop = scroll.current[Number(second)]
-    el.querySelector<HTMLInputElement>('input:checked,input[name=name]')?.focus({ preventScroll: true })
-    if (!second)
-      (
-        el.querySelector<HTMLInputElement>('input[name=task]:checked') ||
-        el.querySelector<HTMLInputElement>('[data-first]')
-      )?.focus({ preventScroll: true })
+    scroller().scrollTop = scroll.current[Number(second)]
+    focusField(
+      el.querySelector(second ? 'input[name=name]' : 'input[name=task]:checked') ||
+        el.querySelector('[data-first]'),
+    )
   }, [second])
+  useLayoutEffect(() => {
+    if (confirm) focusField(resume.current)
+    else if (previous.current) {
+      focusField(
+        previous.current.isConnected
+          ? previous.current
+          : body.current!.querySelector('input:checked, input[name=name]'),
+      )
+      previous.current = null
+    }
+  }, [confirm])
   function move(next: boolean) {
-    scroll.current[Number(second)] = body.current!.scrollTop
+    scroll.current[Number(second)] = scroller().scrollTop
     page(next)
     invalid('')
   }
@@ -93,7 +116,7 @@ export function Wizard({
           : -1
     if (index >= 0) {
       invalid(['请填写项目名称', '请填写最终项目目录的绝对路径', wordHelp][index])
-      body.current?.querySelectorAll('input')[index].focus()
+      focusField(body.current!.querySelectorAll('input')[index])
       return
     }
     submit(data)
@@ -219,7 +242,7 @@ export function Wizard({
         {confirm ? (
           <>
             <strong>放弃本次填写？</strong>
-            <button autoFocus onClick={() => ask(false)}>
+            <button ref={resume} onClick={() => ask(false)}>
               继续填写
             </button>
             <button onClick={close}>放弃新建</button>

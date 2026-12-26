@@ -208,7 +208,7 @@ footer,
   margin-right: auto;
 }
 .shell {
-  --rail: 208px;
+  --rail: 13rem;
   --side: 304px;
   --pad: 24px;
   display: grid;
@@ -318,14 +318,15 @@ nav small {
   display: block;
   margin-top: 2px;
 }
-nav em {
-  position: absolute;
-  left: 14px;
-  bottom: 4px;
-  font-size: 0.625rem;
+nav .station {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  flex: none;
 }
-nav > button > svg:first-child {
-  margin-bottom: 10px;
+nav em {
+  white-space: nowrap;
+  font-size: 0.625rem;
 }
 nav > button > svg:last-child {
   width: 14px;
@@ -826,7 +827,7 @@ dl > div {
 }
 @media (max-width: 84.99rem) {
   .shell {
-    --rail: 184px;
+    --rail: 11.5rem;
     --side: 272px;
     --pad: 20px;
   }
@@ -836,7 +837,7 @@ dl > div {
   }
 }
 .shell.compact {
-  --rail: 64px;
+  --rail: 4rem;
 }
 .compact nav :is(span, b) {
   display: none;
@@ -847,7 +848,7 @@ dl > div {
 }
 @media (max-width: 73.99rem) {
   .shell {
-    --rail: 64px;
+    --rail: 4rem;
     --side: 256px;
     --pad: 16px;
   }
@@ -925,12 +926,8 @@ dl > div {
     overflow: visible;
   }
 }
-@keyframes reveal {
-  from {
-    opacity: 0;
-    transform: translate(var(--dx, 0), var(--dy, 0)) scale(var(--scale, 1));
-  }
-}
+/* Starting styles run only on a newly rendered element. Changing input
+   modality must not replay the entrance of content already on screen. */
 @media (prefers-reduced-motion: no-preference) {
   body:not([data-keyboard])
     :is(
@@ -942,21 +939,31 @@ dl > div {
       .digits i,
       .expanded nav,
       details[open] > :not(summary),
-      .result
+      .result,
+      .shell:not(.compact) nav span
     ) {
-    animation: reveal var(--swap) var(--out) backwards;
+    transition:
+      opacity var(--swap) var(--out),
+      transform var(--swap) var(--out);
+    @starting-style {
+      opacity: 0;
+      transform: translate(var(--dx, 0), var(--dy, 0)) scale(var(--scale, 1));
+    }
+  }
+  dialog[open] {
+    --scale: 0.97;
   }
   body:not([data-keyboard]) dialog[open] {
-    --scale: 0.97;
-    animation-duration: var(--panel);
+    transition-duration: var(--panel);
   }
-  body:not([data-keyboard]) dialog.drawer[open],
-  body:not([data-keyboard]) .expanded nav {
+  body:not([data-keyboard]) :is(dialog.drawer[open], .expanded nav) {
     --scale: 1;
     --dx: 24px;
-    animation: reveal var(--panel) var(--drawer);
+    transition:
+      transform var(--panel) var(--drawer),
+      opacity var(--panel) var(--out);
   }
-  body:not([data-keyboard]) .expanded nav {
+  .shell.expanded nav {
     --dx: -24px;
   }
   .forward {
@@ -978,7 +985,8 @@ dl > div {
   }
   body:not([data-keyboard]) .shell:not(.compact) nav span {
     --dx: -6px;
-    animation: reveal var(--fast) var(--out) 60ms backwards;
+    transition-duration: var(--fast);
+    transition-delay: 60ms;
   }
   @media (hover: hover) and (pointer: fine) {
     .tasks label,
@@ -1048,22 +1056,14 @@ dialog:has(.steps) .body {
   flex: 1;
 }
 @media (max-width: 73.99rem) {
-  nav > button > svg:last-child {
-    position: absolute;
-    right: 3px;
-    bottom: 4px;
-    width: 12px;
-    height: 12px;
+  .shell:not(.expanded) nav > button {
+    justify-content: space-evenly;
+    padding-inline: 2px;
   }
 }
-@media (min-width: 74rem) {
-  .compact nav > button > svg:last-child {
-    position: absolute;
-    right: 3px;
-    bottom: 4px;
-    width: 12px;
-    height: 12px;
-  }
+.compact:not(.expanded) nav > button {
+  justify-content: space-evenly;
+  padding-inline: 2px;
 }
 .stack {
   margin-left: auto;

@@ -181,6 +181,12 @@ it('preserves wizard input across steps, checks the bridge cancel, creates once 
   expect(screen.getByDisplayValue('/test')).toBeTruthy()
   fireEvent.keyDown(screen.getByDisplayValue('j'), { key: 'Enter', isComposing: true })
   expect(writes).toHaveLength(0)
+  const name = screen.getByDisplayValue('冬日')
+  name.focus()
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+  expect(document.activeElement === screen.getByText('继续填写')).toBe(true)
+  fireEvent.click(screen.getByText('继续填写'))
+  expect(document.activeElement === name).toBe(true)
   const submit = screen.getByText('创建项目')
   fireEvent.click(submit)
   fireEvent.click(submit)
@@ -199,4 +205,39 @@ it('preserves wizard input across steps, checks the bridge cancel, creates once 
   fireEvent.click(await screen.findByText('冬日'))
   await screen.findByText('生效前缀')
   expect(reads).toBe(1)
+})
+
+it('moves between short visual rows by column and updates the inspector', async () => {
+  const items = ['common', 'aurora', 'dusk'].flatMap((name, i) =>
+    Array.from({ length: [3, 5, 7][i] }, (_, j) => ({
+      ...row,
+      id: name + j,
+      filename: name + j + '.png',
+      group_id: name,
+      source_group: name,
+      shared: i === 0,
+    })),
+  )
+  vi.stubGlobal('fetch', async (path: string) =>
+    Response.json(path.endsWith('/test') ? { ...project, items } : data[path]),
+  )
+  render(<App />)
+  fireEvent.click(await screen.findByText('冬日'))
+  const tiles = await screen.findAllByRole('button', { name: /\.png/ })
+  document.querySelectorAll<HTMLElement>('.tiles').forEach((el) => {
+    el.style.gridTemplateColumns = '1fr 1fr 1fr 1fr 1fr'
+  })
+  function move(from: number, key: string, to: number) {
+    tiles[from].focus()
+    fireEvent.keyDown(tiles[from], { key })
+    expect(document.activeElement === tiles[to]).toBe(true)
+    expect(tiles[to].getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('aside b')?.textContent).toBe(items[to].filename)
+  }
+  move(0, 'ArrowDown', 3)
+  move(3, 'ArrowUp', 0)
+  move(7, 'ArrowUp', 2)
+  move(7, 'ArrowDown', 12)
+  move(12, 'ArrowDown', 14)
+  move(14, 'ArrowUp', 9)
 })

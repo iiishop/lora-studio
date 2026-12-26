@@ -508,12 +508,14 @@ export function Workbench(registry: Registry) {
               title={name + ' · ' + state + ' · ' + desc}
               onClick={() => go(i)}
             >
-              <Icon />
+              <div className="station">
+                <Icon />
+                <em>0{i + 1}</em>
+              </div>
               <span>
                 <b>{name}</b>
                 <small>{state}</small>
               </span>
-              <em>0{i + 1}</em>
               {done ? <Check className="ok" /> : i > 1 ? <Clock3 /> : null}
             </button>
           )
