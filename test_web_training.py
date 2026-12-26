@@ -152,6 +152,8 @@ def test_progress_and_logging():
 
 
 def test_guard(monkeypatch):
+    from threading import Event as Signal, Thread
+
     import pytest
     import webview
     from webview.event import Event
@@ -171,9 +173,10 @@ def test_guard(monkeypatch):
             self.title = name
 
         def destroy(self):
-            self.closed = True
+            self.closed.set()
 
     window = Window()
+    window.closed = Signal()
     window.events = type("Events", (), {"closing": Event(window, True)})()
     monkeypatch.setattr(webview, "create_window", lambda *a, **kw: window)
     monkeypatch.setattr(webview, "start", lambda: None)
@@ -187,8 +190,8 @@ def test_guard(monkeypatch):
         window.api_confirm_close()
     assert not manager.closing
     manager.busy = lambda: False
-    window.api_confirm_close()
-    assert window.closed
+    Thread(target=window.api_confirm_close).start()
+    assert window.closed.wait(2)
 
 
 def test_real_weight_is_not_a_resume_state(tmp_path, monkeypatch, training_files):
