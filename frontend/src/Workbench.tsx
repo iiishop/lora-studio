@@ -1,3 +1,4 @@
+import { durationMs } from './Motion'
 import { Toast, useNotices } from './Toast'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -325,12 +326,13 @@ export function Workbench(registry: Registry) {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)')
     if (!media.matches && document.body.dataset.keyboard !== 'true') {
       const css = getComputedStyle(el)
+      const duration = durationMs(css, '--panel')
       const delta = before - (parts[0]?.getBoundingClientRect().left ?? 0)
       for (const part of parts) {
         const animation = part.animate(
           [{ transform: 'translateX(' + delta + 'px)' }, { transform: 'none' }],
           {
-            duration: parseFloat(css.getPropertyValue('--panel')),
+            duration,
             easing: css.getPropertyValue('--drawer'),
           },
         )

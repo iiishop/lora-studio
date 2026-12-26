@@ -1,5 +1,16 @@
 import { useLayoutEffect, useRef } from 'react'
 
+// Production CSS may shorten 240ms to .24s. Web Animations only takes milliseconds.
+export function durationMs(css: CSSStyleDeclaration, token: '--panel' | '--swap') {
+  const value = css.getPropertyValue(token).trim().toLowerCase()
+  const ms = value.endsWith('ms')
+    ? Number(value.slice(0, -2))
+    : value.endsWith('s')
+      ? Number(value.slice(0, -1)) * 1000
+      : 0
+  return Number.isFinite(ms) && ms > 0 ? ms : 0
+}
+
 // Track the indicator, never the text. A second click samples the in-flight position.
 export function useIndicator(value: string) {
   const ref = useRef<HTMLDivElement>(null)
@@ -52,7 +63,7 @@ export function useIndicator(value: string) {
           },
           { transform: 'none' },
         ],
-        { duration: parseFloat(css.getPropertyValue('--swap')), easing: css.getPropertyValue('--move') },
+        { duration: durationMs(css, '--swap'), easing: css.getPropertyValue('--move') },
       )
     }
     place(true)
