@@ -1,3 +1,5 @@
+import { ModelCards, support } from '../ModelCards'
+import { PackageDialog } from './PackageDialog'
 import { Advisor } from '../health/Hardware'
 import { useState, useLayoutEffect, useRef } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
@@ -105,11 +107,13 @@ export function Settings({
   t,
   models,
   errors,
+  inspect,
   go,
 }: {
   p: Project
   t: TrainingState
   models: Profile[]
+  inspect: (action: 'preview' | 'export') => void
   errors: Record<string, string>
   go: (n: number) => void
 }) {
@@ -124,7 +128,12 @@ export function Settings({
   const advancedFields = fields.filter((f) => f.advanced)
   const changed = (f: Field) =>
     s.recommended[f.key] != null && String(t.values[f.key]) !== String(s.recommended[f.key])
-  const diff = fields.filter(changed)
+  const diff = fields.filter((f) => changed(f) && f.type !== 'directory' && f.key !== 'base')
+  const advice = s.recommendation
+  function apply() {
+    t.edit(Object.fromEntries(diff.map((f) => [f.key, s.recommended[f.key]])))
+    review(false)
+  }
   const disabled = t.locked || !!t.resume
   const summary = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -171,7 +180,7 @@ export function Settings({
             >
               {template ? '选择可执行模型' : '更换基模型'}
             </button>
-            {s.dry_run_available && !template && (
+            {t.canDry && t.canTrain && !template && (
               <label className="row">
                 <input
                   type="checkbox"
@@ -185,8 +194,35 @@ export function Settings({
           </div>
           {template ? (
             <p className="warn">仅模板 · 尚无训练适配器</p>
+          ) : !t.canTrain ? (
+            <p className="warn">
+              {t.canDry ? mode(true) : '演练未启用 · 启动时添加 --allow-dry-run'} · 实训需独立环境
+            </p>
           ) : (
             <p className={t.dry ? 'warn' : ''}>{mode(t.dry)}</p>
+          )}
+          {model?.caption_advice && (
+            <p className="caption-tip">标注建议 · {model.caption_advice}</p>
+          )}
+          {model?.capabilities?.export && (
+            <>
+              <div className="row">
+                <b>{model.engine_ref?.id}</b>
+                <button disabled={disabled || t.running} onClick={() => inspect('preview')}>
+                  {t.busy === 'preview' ? '读取中…' : '预览配置'}
+                </button>
+                <button disabled={disabled || t.running} onClick={() => inspect('export')}>
+                  {t.busy === 'export' ? '导出中…' : '导出配置包'}
+                </button>
+              </div>
+              <details>
+                <summary>环境依赖与导出文件</summary>
+                <p>
+                  {model.engine_ref?.version} · {model.dependencies?.join('、')}
+                </p>
+                <p>{model.exports?.join(' · ')}</p>
+              </details>
+            </>
           )}
           {model && <Advisor {...{ p, t, model }} />}
           {t.resume && (
@@ -205,11 +241,36 @@ export function Settings({
           <>
             <div className="train-card">
               <div className="row">
-                <h2>推荐基础参数</h2>
+                <h2>基础参数</h2>
+                <button disabled={disabled || !diff.length} onClick={apply}>
+                  智能推荐参数
+                </button>
                 <button className="quiet" disabled={disabled} onClick={() => review(true)}>
-                  按当前样本重新推荐
+                  查看推荐差异
                 </button>
               </div>
+              {advice && (
+                <details className="reason">
+                  <summary>
+                    推荐依据 · {advice.mock && '模拟硬件 · '}
+                    {advice.count} 张{advice.epochs != null && ' · 约 ' + advice.epochs + ' 轮'} ·{' '}
+                    {
+                      {
+                        trial: '可试跑',
+                        avoid: '不建议本机训练',
+                        unknown: '显存未知',
+                      }[advice.level]
+                    }
+                  </summary>
+                  {advice.reasons.map((r) => (
+                    <p key={r}>{r}</p>
+                  ))}
+                </details>
+              )}
+              <small role="status">
+                {diff.length ? '可更新 ' + diff.length + ' 项' : '已匹配推荐值'} ·
+                保留输出目录与底模路径
+              </small>
               <details>
                 <summary>查看受影响样本 · 全局触发词 {p.trigger}</summary>
                 {p.items
@@ -256,8 +317,7 @@ export function Settings({
             <h2>训练概览</h2>
           </div>
           <p>
-            {model?.name} ·{' '}
-            {template ? '仅模板' : model?.status === 'executable' ? '已内置最佳实践' : '未知能力'}
+            {model?.name} · {template ? '仅模板' : model ? support(model) : '未知能力'}
           </p>
           <div className="metrics">
             <span>
@@ -275,7 +335,13 @@ export function Settings({
         <div className="train-card" ref={summary}>
           <h2>训练预检</h2>
           {!report ? (
-            <p>{template ? '请先选择可执行模型' : '运行预检以核对标注、资源和输出目录。'}</p>
+            <p>
+              {template
+                ? '请先选择可执行模型'
+                : !t.canTrain && !t.canDry
+                  ? '当前可直接预览和导出配置包。'
+                  : '运行预检以核对标注、资源和输出目录。'}
+            </p>
           ) : (
             <>
               <p>
@@ -354,18 +420,21 @@ export function Settings({
           )}
         </div>
       </div>
+      {t.bundle && (
+        <PackageDialog
+          result={t.bundle}
+          name={model?.name ?? s.model_id}
+          close={t.dismiss}
+          save={() => inspect('export')}
+        />
+      )}
       {preview != null && (
         <Dialog title="更换基模型" close={() => show(undefined)} busy={!!t.busy}>
           <div className="body">
-            <select aria-label="新基模型" value={preview} onChange={(e) => show(e.target.value)}>
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                  {m.status === 'template' ? ' · 仅模板' : ''}
-                </option>
-              ))}
-            </select>
-            <p>{candidate?.fields?.map((f) => f.label).join('、') || '尚未提供参数'}</p>
+            <ModelCards models={models} selected={candidate} choose={show} />
+            <p>
+              {candidate?.engine_ref?.id} · {candidate?.exports?.join(' · ') || '尚未提供配置包'}
+            </p>
             <p>将替换当前模型的参数快照和未提交修改，保留素材、审阅及历史。</p>
           </div>
           <footer>
@@ -374,7 +443,7 @@ export function Settings({
             </button>
             <button
               className="primary"
-              disabled={t.locked || preview === model?.id || t.running}
+              disabled={t.locked || !candidate || preview === model?.id || t.running}
               onClick={() => {
                 show(undefined)
                 void t.model(preview)
@@ -386,7 +455,7 @@ export function Settings({
         </Dialog>
       )}
       {recommend && (
-        <Dialog title="按当前样本重新推荐" close={() => review(false)}>
+        <Dialog title="查看推荐差异" close={() => review(false)}>
           <div className="body">
             {diff.length
               ? diff.map((f) => (
@@ -400,13 +469,7 @@ export function Settings({
             <button data-first onClick={() => review(false)}>
               取消
             </button>
-            <button
-              disabled={disabled || !diff.length}
-              onClick={() => {
-                t.edit(Object.fromEntries(diff.map((f) => [f.key, s.recommended[f.key]])))
-                review(false)
-              }}
-            >
+            <button disabled={disabled || !diff.length} onClick={apply}>
               应用推荐值
             </button>
           </footer>

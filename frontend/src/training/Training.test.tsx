@@ -250,11 +250,11 @@ it('previews and cancels a template, then replaces fields only on the project re
   await enter()
   fireEvent.change(await screen.findByDisplayValue('0.05'), { target: { value: '0.04' } })
   fireEvent.click(screen.getByText('更换基模型'))
-  fireEvent.change(screen.getByLabelText('新基模型'), { target: { value: 'other' } })
+  fireEvent.click(screen.getByRole('radio', { name: /扩展/ }))
   fireEvent.click(screen.getByText('取消'))
   expect(screen.getByDisplayValue('0.04')).toBeTruthy()
   fireEvent.click(screen.getByText('更换基模型'))
-  fireEvent.change(screen.getByLabelText('新基模型'), { target: { value: 'other' } })
+  fireEvent.click(screen.getByRole('radio', { name: /扩展/ }))
   writes.mockImplementationOnce(() => {
     snapshot.version = 'two'
     snapshot.model_id = 'other'
@@ -394,4 +394,53 @@ it('applies hardware advice to the draft only and invalidates the previous ticke
   expect(writes).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByText('运行预检'))
   expect(writes.mock.calls[1][1]).toMatchObject({ params: { rate: 0.01 } })
+})
+
+it('keeps export-only engines out of real training and invalidates previews on edits', async () => {
+  const { writes, snapshot } = setup()
+  const models = [{ ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } }]
+  render(<Workbench models={models} tasks={registry.tasks} />)
+  fireEvent.click(await screen.findByText('冬日'))
+  await screen.findByText('项目已打开')
+  fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
+  const apply = await screen.findByText('智能推荐参数')
+  fireEvent.click(apply)
+  expect(screen.getByDisplayValue('0.1')).toBeTruthy()
+  expect(screen.queryByText(/真实训练/)).toBeNull()
+  const receipt = {version:'one', checks:[], output_dir:'/planned', preview:{'run.toml':'rate = 0.1'}}
+  writes.mockImplementationOnce(() => Response.json(receipt))
+  fireEvent.click(screen.getByText('预览配置'))
+  await screen.findByText('rate = 0.1')
+  expect(writes.mock.calls[0][1]).toEqual({version:'one',params:snapshot.recommended})
+  fireEvent.click(screen.getByText('返回配置'))
+  fireEvent.change(screen.getByDisplayValue('0.1'),{target:{value:'0.03'}})
+  expect(screen.queryByText('rate = 0.1')).toBeNull()
+  writes.mockImplementationOnce(() => Response.json({...receipt, exported:true,output_dir:'/actual', commands:[['train']]}))
+  const button = screen.getByText('导出配置包')
+  fireEvent.click(button)
+  fireEvent.click(button)
+  await screen.findByText('/actual')
+  expect(writes).toHaveBeenCalledTimes(2)
+  expect(writes.mock.calls[1][1]).toEqual({version:'one',params:{rate:0.03}})
+  fireEvent.click(screen.getByText('返回配置'))
+  fireEvent.click(screen.getByText('运行预检'))
+  await screen.findByText('开始演练')
+  expect(writes.mock.calls[2][1]).toMatchObject({dry_run:true})
+})
+
+it('allows export without a rehearsal server and rejects a stale export receipt', async () => {
+  const { writes, snapshot } = setup()
+  snapshot.dry_run_available = false
+  const models = [{ ...registry.models[0], capabilities: { export: true, train: false, dry_run: true } }]
+  render(<Workbench models={models} tasks={registry.tasks} />)
+  fireEvent.click(await screen.findByText('冬日'))
+  await screen.findByText('项目已打开')
+  fireEvent.click(screen.getByRole('button', { name: /训练与样张对比/ }))
+  await screen.findByText(/演练未启用/)
+  expect(screen.getByText('运行预检').closest('button')?.disabled).toBe(true)
+  writes.mockImplementationOnce(() => Response.json({version:'other', exported:true, output_dir:'/wrong', checks:[]}))
+  fireEvent.click(screen.getByText('导出配置包'))
+  await screen.findByText(/项目或预检已过期/)
+  expect(screen.queryByText('/wrong')).toBeNull()
+  expect(writes).toHaveBeenCalledTimes(1)
 })

@@ -2,10 +2,17 @@ export type Entry = { id: string; name: string }
 export type Profile = Entry & {
   fields?: import('./training/model').Field[]
   status?: string
+  architecture?: string
+  engine_ref?: { id?: string; version?: string }
+  caption_advice?: string
+  dependencies?: string[]
+  exports?: string[]
+  memory?: { vram_mib: number; tiers: Record<string, number> }
+  capabilities?: { export: boolean; dry_run: boolean; train: boolean }
   triggers?: string[]
   defaults?: Record<string, unknown>
 }
-export type Registry = { tasks: Profile[]; models: Profile[] }
+export type Registry = { tasks: Profile[]; models: Profile[]; issues?: string[] }
 export type Info = { name: string; trigger: string; task_type: string; base_model: string }
 export type Item = {
   source_id: string

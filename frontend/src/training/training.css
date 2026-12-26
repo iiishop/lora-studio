@@ -310,3 +310,18 @@ body[data-keyboard='true'] .sample-view img {
 .train-field select {
   scroll-margin-block: 6rem;
 }
+.package pre, .package code {
+  display: block;
+  user-select: text;
+  white-space: pre-wrap;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--green);
+}
+.package details, .reason {
+  background: var(--surface);
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.reason p, .package p { margin-top: 6px; }

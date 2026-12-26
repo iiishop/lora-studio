@@ -24,6 +24,8 @@ type Hardware = {
   missing: string[]
 }
 const levels = { ok: '推荐训练', warning: '勉强可训', error: '不推荐训练' }
+const externalLevels = { ok: '显存充足', warning: '资源紧张', error: '资源不足' }
+const assessment = (model?: Profile) => model?.capabilities?.train === false ? externalLevels : levels
 type Advice = { level: keyof typeof levels; reasons: string[]; patch: Params; required_mib: number }
 const size = (v: number | null) => (v == null ? '未知' : (v / 1024).toFixed(1) + ' GiB')
 
@@ -135,7 +137,7 @@ function Assessment({
       ? '本机'
       : '硬件来源待确认'
   const [applied, mark] = useState(false)
-  if (!a?.reasons || !a.patch || !levels[a.level])
+  if (!a?.reasons || !a.patch || !assessment(model)[a.level])
     return (
       <div className="advice">
         {a === undefined ? (
@@ -151,7 +153,7 @@ function Assessment({
     return (
       <div className="advice" data-level={a.level} title={a.reasons.join(' · ')}>
         <strong aria-live="polite">
-          <Gauge /> {origin} · {levels[a.level]}
+          <Gauge /> {origin} · {assessment(model)[a.level]}
         </strong>
         <span>按默认配置估算 · {size(a.required_mib)} · 项目盘待检查</span>
         <small>{a.reasons.slice(1).join(' · ') || a.reasons[0]}</small>
@@ -165,7 +167,7 @@ function Assessment({
     <div className="advice" data-level={a.level}>
       <div className="row">
         <strong aria-live="polite">
-          <Gauge /> {origin} · {levels[a.level]}
+          <Gauge /> {origin} · {assessment(model)[a.level]}
         </strong>
         <span title={a.required_mib + ' MiB'}>预计显存 {size(a.required_mib)}</span>
         <button className="quiet" aria-label="重新评估" onClick={refresh}>
@@ -248,7 +250,7 @@ export function HardwareButton({
           : h
             ? '未检测到独显'
             : '本机硬件'}
-        {h && level && ' · ' + levels[level]}
+        {h && level && ' · ' + assessment(model)[level]}
       </button>
       {open && (
         <Dialog title="本机硬件与显存" close={() => show(false)} drawer focusTitle>

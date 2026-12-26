@@ -1108,3 +1108,35 @@ dialog:has(.steps) .body {
     width: min(16rem, 100vw);
   }
 }
+
+dialog:has(.models), dialog:has(.steps) {
+  width: min(860px, 100% - 32px);
+}
+.models {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.models label {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 3px 7px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.models label span {
+  font-size: .75rem;
+  color: var(--gold);
+}
+.models label span[data-fit=true] { color: var(--green); }
+.models label small {
+  grid-column: 2/-1;
+  margin: 0;
+}
+.caption-tip { color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .models label { transition: border-color 140ms, color 140ms; }
+  .caption-tip, .train-columns { animation: model-in 160ms ease-out; }
+}
+@keyframes model-in {
+  from { opacity: .5; transform: translateY(3px); }
+}

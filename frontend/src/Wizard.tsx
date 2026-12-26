@@ -1,3 +1,4 @@
+import { ModelCards } from './ModelCards'
 import { Advisor } from './health/Hardware'
 import { useRef, useState, useLayoutEffect } from 'react'
 import { useIndicator } from './Motion'
@@ -6,7 +7,7 @@ import { Dialog, Directory, Defaults } from './common'
 import { variant, absolute, invalidWord, wordHelp, type Info, type Registry } from './projects'
 export type Creation = Info & { directory: string }
 export function Wizard({
-  registry: { models, tasks },
+  registry: { models, tasks, issues },
   submit,
   close,
   open,
@@ -133,7 +134,11 @@ export function Wizard({
         ref={body}
         className="body"
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement) {
+          if (
+            e.key === 'Enter' &&
+            !e.nativeEvent.isComposing &&
+            e.target instanceof HTMLInputElement
+          ) {
             e.preventDefault()
             next()
           }
@@ -170,29 +175,21 @@ export function Wizard({
                   </label>
                 ))}
               </div>
-              <div className="row model-heading">
-                <h3>基模型</h3>
-                {model && <Advisor model={model} compact />}
-              </div>
-              <div className="models">
-                {models.map((m) => (
-                  <label key={m.id}>
-                    <input
-                      type="radio"
-                      name="model"
-                      checked={model === m}
-                      onChange={() => set('base_model', m.id)}
-                    />
-                    <b>{m.name}</b>
-                    <small>
-                      {m.status === 'executable' ? '已内置最佳实践' : '仅模板 · 尚无训练适配器'}
-                    </small>
-                  </label>
-                ))}
-              </div>
+              <h3>基模型 · 显存为估算值</h3>
+              {issues?.map((msg) => (
+                <p className="warn" key={msg}>
+                  {msg}
+                </p>
+              ))}
+              <ModelCards models={models} selected={model} choose={(id) => set('base_model', id)} />
+              {model && (
+                <div className="row model-heading">
+                  <Advisor model={model} compact />
+                </div>
+              )}
               <details>
                 <summary>自定义配置</summary>
-                <p>需在本机注册模型，当前版本不能在界面添加。</p>
+                <p>将 JSON 或 TOML 放入 local-profiles 目录，重启工作台后选择。</p>
                 {model && <Defaults values={model.defaults} />}
               </details>
             </>
@@ -226,7 +223,9 @@ export function Wizard({
                   aria-describedby="validation"
                 />
                 <small>
-                  {word ? '全局触发词 + ' + word + '词，公共图只用全局词' : '所有素材只用全局触发词'}
+                  {word
+                    ? '全局触发词 + ' + word + '词，公共图只用全局词'
+                    : '所有素材只用全局触发词'}
                 </small>
               </label>
               <div className="panel">
