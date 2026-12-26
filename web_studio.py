@@ -5,7 +5,7 @@ import socket
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Thread, current_thread
 from time import monotonic
 
 import uvicorn
@@ -185,9 +185,12 @@ def desktop(url: str, training=None):
         return choose(webview.FileDialog.OPEN)
 
     guarded = Event()
+    confirming = Event()
 
     def closing():
         if guarded.is_set():
+            if confirming.is_set():
+                return False
             # Edge waits for the UI loop to complete JS. Release FormClosing first.
             Thread(
                 target=window.run_js,
@@ -212,13 +215,31 @@ def desktop(url: str, training=None):
                 if training.busy():
                     raise RuntimeError("Training active")
                 training.closing = True
-        guarded.clear()
-        try:
-            window.destroy()
-        except Exception:
+        # PyWebView calls exposed functions on a per-call thread. It still
+        # needs the page after this function returns to resolve the JS promise.
+        bridge = current_thread()
+        confirming.set()
+
+        def rollback():
             if training:
-                training.closing = False
+                with training.guard:
+                    training.closing = False
             guarded.set()
+            confirming.clear()
+
+        def destroy_after_reply():
+            bridge.join()
+            guarded.clear()
+            try:
+                window.destroy()
+            except Exception:
+                rollback()
+                raise
+
+        try:
+            Thread(target=destroy_after_reply, name="studio-close").start()
+        except Exception:
+            rollback()
             raise
 
     window.expose(choose_directory, choose_file, enable_close_guard, confirm_close)
