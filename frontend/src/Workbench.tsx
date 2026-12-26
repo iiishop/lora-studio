@@ -1,3 +1,4 @@
+import { Labels } from './labels/Labels'
 import { Framing, type Gate } from './framing/Framing'
 import { durationMs } from './Motion'
 import { Toast, useNotices } from './Toast'
@@ -137,6 +138,7 @@ export function Workbench(registry: Registry) {
   const count = p?.items.filter((x) => !x.excluded).length || 0
   const ready = p?.items.filter((x) => !x.excluded && x.crop_id).length ?? 0
   const waiting = p?.items.filter((x) => !x.excluded && !x.crop_id).length ?? 0
+  const labeling = !!p && (stage === 3 || stage === 4)
   const framing = stage === 2 && p && p.items.length > 0
   const word = variant(task)
   const locked = busy || !!conflict || denied
@@ -174,13 +176,14 @@ export function Workbench(registry: Registry) {
   useEffect(() => {
     function leave(e: BeforeUnloadEvent) {
       if (closing.current || (!dirty && !creating && !busy && !gate.current?.pending())) return
-      gate.current?.flush()
+      if (framing) gate.current?.flush()
       e.preventDefault()
       e.returnValue = true
     }
-    if (dirty || creating || busy || framing) window.addEventListener('beforeunload', leave)
+    if (dirty || creating || busy || framing || labeling)
+      window.addEventListener('beforeunload', leave)
     return () => window.removeEventListener('beforeunload', leave)
-  }, [dirty, creating, busy, framing])
+  }, [dirty, creating, busy, framing, labeling])
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       if (e.key === 'Escape') expand(false)
@@ -234,8 +237,8 @@ export function Workbench(registry: Registry) {
     return () => window.removeEventListener('pywebviewready', enable)
   }, [])
   function go(n: number) {
-    if (n === 2 && dirty) {
-      guard({ kind: 'frame' })
+    if (n >= 2 && n <= 4 && dirty) {
+      guard({ kind: 'frame', value: String(n) })
       return
     }
     if (gate.current && n === stage) {
@@ -330,7 +333,7 @@ export function Workbench(registry: Registry) {
     }
     if (a.kind === 'frame') {
       close()
-      navigate(2)
+      navigate(Number(a.value))
       return
     }
     if (gate.current && a.kind === 'switch') {
@@ -509,6 +512,18 @@ export function Workbench(registry: Registry) {
             </div>
           </section>
         )
+      ) : labeling && p ? (
+        <Labels
+          p={p}
+          accept={project}
+          view={views.current.get(p.id)!}
+          gate={gate}
+          status={cropState}
+          tell={tell}
+          go={go}
+          review={stage === 4}
+          word={word}
+        />
       ) : framing && p ? (
         <Framing
           p={p}
@@ -626,7 +641,11 @@ export function Workbench(registry: Registry) {
                     : ready
                       ? ready + ' 选区'
                       : '待导入'
-                  : '尚未开放'
+                  : i < 5
+                    ? ready
+                      ? ready + ' 选区'
+                      : '待裁切'
+                    : '尚未开放'
           return (
             <button
               key={name}
@@ -644,13 +663,13 @@ export function Workbench(registry: Registry) {
                 <b>{name}</b>
                 <small>{state}</small>
               </span>
-              {done ? <Check className="ok" /> : i > 2 ? <Clock3 /> : null}
+              {done ? <Check className="ok" /> : i > 4 ? <Clock3 /> : null}
             </button>
           )
         })}
       </nav>
       <main
-        className={framing ? 'framing-main' : undefined}
+        className={framing ? 'framing-main' : labeling ? 'labels-main' : undefined}
         tabIndex={-1}
         key={(p?.id || '') + stage}
       >
@@ -720,6 +739,8 @@ export function Workbench(registry: Registry) {
               {progress === '保存中…' ? progress : '保存更改'}
             </button>
           </>
+        ) : labeling ? (
+          <div id="label-actions" />
         ) : framing ? (
           <>
             <span>
