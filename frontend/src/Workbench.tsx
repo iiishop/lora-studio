@@ -1,3 +1,5 @@
+import { Diagnostics } from './health/Diagnostics'
+import { HardwareButton, HardwareContext, useHardware } from './health/Hardware'
 import { Training, ExitTraining } from './training/Training'
 import { useTraining } from './training/useTraining'
 import { mode } from './training/model'
@@ -8,6 +10,7 @@ import { Toast, useNotices } from './Toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
+  Activity,
   PanelsTopLeft,
   Images,
   Crop,
@@ -127,6 +130,7 @@ export function Workbench(registry: Registry) {
     [menu, expand] = useState(false)
   const gate = useRef<Gate | null>(null)
   const [cropStatus, cropState] = useState('')
+  const [labelBusy, setLabelBusy] = useState(false)
   const [exitPrompt, promptExit] = useState(false)
   const closing = useRef(false)
   const lock = useRef(false),
@@ -145,6 +149,7 @@ export function Workbench(registry: Registry) {
   const labeling = !!p && (stage === 3 || stage === 4)
   const framing = stage === 2 && p && p.items.length > 0
   const training = useTraining(p, stage === 5, project)
+  const hardware = useHardware(p, model, training)
   const [leaveTraining, askExit] = useState(false)
   const [discardTraining, askSwitch] = useState(false)
   const trainPending = training.changed || training.running || !!training.busy
@@ -308,7 +313,7 @@ export function Workbench(registry: Registry) {
   function go(n: number) {
     interacted.current = true
     if (training.busy) return
-    if (n >= 2 && n <= 5 && dirty) {
+    if (n >= 2 && n <= 6 && dirty) {
       guard({ kind: 'frame', value: String(n) })
       return
     }
@@ -327,7 +332,15 @@ export function Workbench(registry: Registry) {
       clear()
       alert('')
     }
+    if (stage !== 6 && p) {
+      const view = views.current.get(p.id)
+      if (view) {
+        view.conflictKey = undefined
+        view.reviewVersion = undefined
+      }
+    }
     cropState('')
+    setLabelBusy(false)
     if (n > 2 && stage <= 2) last.current = stage
     step(n)
     expand(false)
@@ -592,6 +605,55 @@ export function Workbench(registry: Registry) {
             </div>
           </section>
         )
+      ) : stage === 6 && p ? (
+        <Diagnostics
+          p={p}
+          busy={locked}
+          accept={project}
+          locate={(n, item, key, reviewVersion) => {
+            if (locked) return
+            const view = views.current.get(p.id)!
+            Object.assign(view, {
+              selected: item?.id,
+              anchor: undefined,
+              filter: '全部',
+              cropFilter: '',
+              conflictKey: key,
+              reviewVersion,
+            })
+            if (item) view.cameras?.delete(item.source_id)
+            go(n)
+          }}
+          exclude={(ids, comparison) =>
+            run('read', async () => {
+              try {
+                const next = await request<Project>(
+                  endpoint(p.id),
+                  {
+                    version: p.version,
+                    comparison,
+                    items: ids.map((id) => ({ id, excluded: true })),
+                  },
+                  'PATCH',
+                )
+                project(next)
+                tell('已排除 ' + ids.length + ' 项，磁盘原图不变')
+              } catch (e) {
+                if (e instanceof Problem && e.message === 'invalid_origin') throw e
+                project(await request<Project>(endpoint(p.id)))
+                tell(
+                  e instanceof Problem && e.message === 'stale_version'
+                    ? '项目已更新，请重新核对并勾选'
+                    : e instanceof Problem && ['stale_source', 'stale_crop'].includes(e.message)
+                      ? '对比素材已变化，未排除任何项，请重新核对并勾选'
+                      : '排除结果未确认，请核对最新素材后重选',
+                  'exclude',
+                  true,
+                )
+              }
+            })
+          }
+        />
       ) : stage === 5 && p ? (
         <Training {...{ p, models, go }} t={training} />
       ) : labeling && p ? (
@@ -600,7 +662,10 @@ export function Workbench(registry: Registry) {
           accept={project}
           view={views.current.get(p.id)!}
           gate={gate}
-          status={cropState}
+          status={(message, pending) => {
+            cropState(message)
+            setLabelBusy(pending)
+          }}
           tell={tell}
           go={go}
           review={stage === 4}
@@ -661,7 +726,7 @@ export function Workbench(registry: Registry) {
       )}
     </>
   )
-  return (
+  const workspace = (
     <div
       ref={shell}
       className={
@@ -696,6 +761,7 @@ export function Workbench(registry: Registry) {
         {training.running && training.run && (
           <button
             className="quiet"
+            disabled={busy}
             onClick={() => {
               go(5)
               training.select(1)
@@ -704,6 +770,7 @@ export function Workbench(registry: Registry) {
             {mode(training.run.dry_run)} · {training.run.step} 步
           </button>
         )}
+        <HardwareButton p={p} model={model} t={training} />
         <small className={unsaved || conflict || cropStatus ? 'warn' : 'ok'}>
           {cropStatus ||
             progress ||
@@ -764,6 +831,24 @@ export function Workbench(registry: Registry) {
             </button>
           )
         })}
+        {p && (
+          <button
+            className="health-link"
+            title="数据集体检"
+            aria-label="数据集体检"
+            aria-current={stage === 6 ? 'page' : undefined}
+            disabled={locked || (labeling && labelBusy)}
+            onClick={() => go(6)}
+          >
+            <div className="station">
+              <Activity />
+            </div>
+            <span>
+              <b>数据集体检</b>
+              <small>画质、重复与标注</small>
+            </span>
+          </button>
+        )}
       </nav>
       <main
         className={framing ? 'framing-main' : labeling ? 'labels-main' : undefined}
@@ -985,4 +1070,5 @@ export function Workbench(registry: Registry) {
       )}
     </div>
   )
+  return <HardwareContext.Provider value={hardware}>{workspace}</HardwareContext.Provider>
 }

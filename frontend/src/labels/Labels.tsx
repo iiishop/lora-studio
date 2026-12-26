@@ -11,6 +11,7 @@ import {
   jobNotice,
   catalog,
   complete,
+  required,
   destination,
   reason,
   type State,
@@ -37,7 +38,7 @@ type Props = {
   view: View
   review: boolean
   word: string
-  status: (s: string) => void
+  status: (s: string, busy: boolean) => void
   go: (step: number) => void
   tell: (note: string, kind?: string, warning?: boolean) => void
 }
@@ -54,6 +55,15 @@ export function Labels(props: Props) {
     request<State>(path)
       .then((s) => {
         if (valid) {
+          const { selected, reviewVersion, conflictKey } = props.view
+          if (
+            (reviewVersion &&
+              !s.rows.some((r) => r.item_id === selected && r.crop_version === reviewVersion)) ||
+            (conflictKey && !s.conflicts.some((c) => c.key === conflictKey))
+          ) {
+            fail('体检目标已变化，请返回体检重新核对。')
+            return
+          }
           set(s)
           accept(s.project)
         }
@@ -72,6 +82,9 @@ export function Labels(props: Props) {
           <>
             <p role="alert">{error}</p>
             <button onClick={() => retry((x) => x + 1)}>重新读取</button>
+            {(props.view.reviewVersion || props.view.conflictKey) && (
+              <button onClick={() => props.go(6)}>返回体检</button>
+            )}
           </>
         ) : (
           '正在核对裁切和任务…'
@@ -102,7 +115,11 @@ function Workspace({
   )
   const [area, focus] = useState(selected?.group)
   const [slot, pick] = useState<Slot>(
-    initial.settings.mode === '混合' ? '中' : initial.settings.mode,
+    () =>
+      (view.reviewVersion &&
+        selected &&
+        required(initial.settings).find((s) => !selected.texts[s]?.trim() || selected.errors[s])) ||
+      (initial.settings.mode === '混合' ? '中' : initial.settings.mode),
   )
   const [settingsDraft, update] = useState<Settings>()
   const [drafts, write] = useState<Record<string, Edit>>({})
@@ -159,7 +176,10 @@ function Workspace({
     }
   }, [])
   useLayoutEffect(() => {
-    status(busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''))
+    status(
+      busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''),
+      !!busy,
+    )
     gate.current = {
       closeActive: running ? (fn) => requestExit(() => fn) : undefined,
       pending: () => dirty || !!busy || running || modal,
@@ -460,6 +480,7 @@ function Workspace({
         >
           {review ? (
             <Review
+              focusEditor={!!view.reviewVersion}
               {...{
                 state,
                 row,
@@ -490,6 +511,7 @@ function Workspace({
             />
           ) : (
             <Library
+              conflictKey={view.conflictKey}
               {...{ state, settings, row, group, word, names, update, choose, slot, pick }}
               locked={disabled}
               preview={mismatch ? undefined : preview.data}

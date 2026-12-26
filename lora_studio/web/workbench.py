@@ -33,6 +33,7 @@ class ModelProfile:
     resolutions: tuple[int, ...] = ()
     caption_modes: tuple[str, ...] = ()
     adapter: TrainingAdapter | None = None
+    vram_mib: int = 7680
 
     @property
     def status(self) -> str:
@@ -101,11 +102,11 @@ def builtin_models() -> ModelRegistry:
         ModelProfile(
             "moss", "MOSS", tuple(range(256, 1537, 16)), (*core.CAP_FIELDS, "混合"), MossAdapter()
         ),
-        ModelProfile("krea2", "KREA2"),
-        ModelProfile("sdxl", "SDXL"),
-        ModelProfile("anima", "Anima"),
-        ModelProfile("pony", "Pony"),
-        ModelProfile("qwen", "Qwen"),
+        ModelProfile("krea2", "KREA2", vram_mib=16384),
+        ModelProfile("sdxl", "SDXL", vram_mib=8192),
+        ModelProfile("anima", "Anima", vram_mib=12288),
+        ModelProfile("pony", "Pony", vram_mib=8192),
+        ModelProfile("qwen", "Qwen", vram_mib=16384),
     )
 
 

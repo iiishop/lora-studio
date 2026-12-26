@@ -1,0 +1,338 @@
+.top .hardware {
+  margin-left: auto;
+  border-radius: 20px;
+  font-size: 0.8125rem;
+  background: linear-gradient(110deg, #253344, #1c242e);
+  border-color: #41536a;
+  font-variant-numeric: tabular-nums;
+}
+.top .hardware + small {
+  margin-left: 0;
+}
+.top .hardware.warn {
+  border-color: #786040;
+  background: #332c22;
+}
+dialog.drawer:has(.hardware-detail) {
+  width: min(100%, 420px);
+}
+.hardware-detail {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.hardware-detail h2,
+.hardware-detail h3 {
+  margin: 16px 0;
+}
+.hardware-detail .health-meter {
+  margin: 12px 0;
+}
+.device-row {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.advice {
+  padding: 12px 16px;
+  background: #141b24;
+  border: 1px solid #324458;
+  border-radius: 10px;
+  font-size: 0.875rem;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.advice strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+}
+.advice p,
+.advice .row + .row,
+.advice p + .row {
+  margin-top: 8px;
+}
+.advice[data-level='warning'] {
+  background: #29251f;
+  border-color: #685234;
+}
+.advice[data-level='error'] {
+  background: #2c2023;
+  border-color: #704245;
+}
+[data-level='warning'] strong,
+strong[data-level='warning'],
+.totals [data-level='warning'] {
+  color: var(--gold);
+}
+[data-level='error'] strong,
+strong[data-level='error'],
+.totals [data-level='error'] {
+  color: #ffa49b;
+}
+[data-level='ok'] strong,
+.totals [data-level='ok'] {
+  color: var(--green);
+}
+.health-link {
+  margin-top: 12px;
+}
+.diagnostics {
+  max-width: 1180px;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.diagnostics h1,
+.diagnostics h2 {
+  margin: 0 auto 0 0;
+}
+.diagnostics h2 small {
+  font-weight: 400;
+  margin-left: 8px;
+}
+.diagnostics .row > span,
+.coverage,
+.distribution p {
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+.totals,
+.distribution,
+.duplicate-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.totals > div,
+.distribution section,
+.findings,
+.duplicate-grid label {
+  background: var(--work);
+  border: 1px solid #303a47;
+  border-radius: 12px;
+  padding: 16px 20px;
+  min-width: 0;
+}
+.totals > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: linear-gradient(125deg, #202631, #171c24);
+}
+.totals .digits {
+  margin-left: auto;
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+.coverage {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 4px;
+}
+.coverage b {
+  color: var(--text);
+  margin-left: 6px;
+}
+.distribution {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.distribution section {
+  max-height: 15rem;
+  overflow: auto;
+}
+.distribution h2 {
+  margin-bottom: 14px;
+}
+.balance + .balance {
+  margin-top: 14px;
+}
+.balance .row {
+  margin-bottom: 6px;
+}
+.balance b {
+  margin-right: auto;
+}
+.balance strong {
+  color: var(--blue);
+}
+.health-meter {
+  height: 6px;
+  border-radius: 6px;
+  background: #313a48;
+  overflow: hidden;
+}
+.health-meter i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: linear-gradient(90deg, #5889c6, var(--blue));
+  border-radius: 6px;
+}
+.frequency {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 3em;
+  gap: 12px;
+  margin: 8px 0;
+}
+.frequency b {
+  text-align: right;
+}
+.frequency i {
+  background: linear-gradient(90deg, #4f988f, #85d7bf);
+}
+.findings button[aria-pressed='true'] {
+  color: var(--blue);
+  background: #24384e;
+  border-color: #416182;
+}
+.finding {
+  border-top: 1px solid #313946;
+  margin-top: 14px;
+  padding-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.finding button {
+  overflow-wrap: anywhere;
+}
+dialog:has(.duplicate-grid) {
+  width: min(820px, 96vw);
+}
+.duplicate-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+}
+.duplicate-grid label {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  padding: 12px;
+}
+.duplicate-grid label:has(:checked) {
+  border-color: var(--gold);
+  background: #2c2823;
+}
+.duplicate-grid img {
+  width: 100%;
+  height: clamp(9rem, 30vh, 20rem);
+  object-fit: contain;
+  background: var(--bg);
+  border-radius: 6px;
+}
+.duplicate-grid span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.duplicate-grid input {
+  margin: 0;
+}
+@media (max-width: 46rem) {
+  .distribution {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .totals > div {
+    padding: 10px;
+  }
+  .totals svg {
+    display: none;
+  }
+}
+.model-heading {
+  min-height: 36px;
+  justify-content: space-between;
+}
+.model-heading .advice {
+  display: flex;
+  align-items: center;
+  padding: 5px 10px;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+}
+.duplicate-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+.duplicate-grid section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.duplicate-grid section > b,
+.duplicate-grid small,
+.compare-impact small {
+  display: block;
+  margin: 4px 0;
+}
+.duplicate-grid label {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  background: var(--surface);
+}
+.duplicate-grid label img {
+  width: 30%;
+  height: 4rem;
+}
+.duplicate-grid label div {
+  min-width: 0;
+}
+.duplicate-grid label span {
+  margin-top: 6px;
+}
+.compare-impact div {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+/* Keep the impact summary outside the scrollport, including short dialogs. */
+dialog[open]:has(> .compare-impact) {
+  display: flex;
+}
+dialog:has(> .compare-impact) > .body {
+  min-height: min(7rem, 45dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+@media (max-height: 32rem), (max-width: 36rem) {
+  dialog:has(.duplicate-grid) :is(.body, footer, header) {
+    padding: 10px 14px;
+  }
+}
+.top .hardware.error {
+  border-color: #704245;
+  color: #ffa49b;
+}
+.model-heading .advice {
+  flex: 1 1 20rem;
+  min-width: 0;
+  gap: 4px 12px;
+}
+.model-heading .advice small {
+  width: 100%;
+  font-size: inherit;
+}
+.hardware-detail .advice .row {
+  gap: 6px;
+}
+.hardware-detail .advice strong {
+  flex-wrap: wrap;
+}
+.hardware-detail .advice p {
+  margin: 5px 0;
+}
+.hardware-detail .advice button.quiet {
+  margin-left: auto;
+}

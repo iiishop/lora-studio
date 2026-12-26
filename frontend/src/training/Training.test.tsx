@@ -88,6 +88,13 @@ function setup(runs: Run[] = []) {
     return Response.json(run)
   })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/hardware/assess')
+      return Response.json({
+        level: 'warning',
+        required_mib: 8192,
+        reasons: ['合成占用'],
+        patch: { rate: 0.01 },
+      })
     if (init.body) return writes(path, JSON.parse(String(init.body)))
     return Response.json(
       path.endsWith('training')
@@ -374,4 +381,17 @@ it('never silently picks the first of two ambiguous historical subjects', () => 
   )
   expect(screen.getByText(/重名题目已隐藏/)).toBeTruthy()
   expect(screen.queryByAltText('左侧 A')).toBeNull()
+})
+
+it('applies hardware advice to the draft only and invalidates the previous ticket', async () => {
+  const { writes } = setup()
+  await enter()
+  fireEvent.click(await screen.findByText('运行预检'))
+  fireEvent.click(await screen.findByText('已了解风险，继续'))
+  fireEvent.click(await screen.findByText('一键应用降压配置'))
+  expect(screen.queryByText('已了解风险，继续')).toBeNull()
+  expect(screen.getByDisplayValue('0.01')).toBeTruthy()
+  expect(writes).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByText('运行预检'))
+  expect(writes.mock.calls[1][1]).toMatchObject({ params: { rate: 0.01 } })
 })

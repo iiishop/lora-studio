@@ -159,6 +159,10 @@ it('preserves wizard input across steps, checks the bridge cancel, creates once 
     },
   })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/hardware/profile') return Response.json({mock:true,missing:[],gpu:null})
+    if (path === '/api/hardware/assess') {
+      return Response.json({ level: 'ok', required_mib: 4096, reasons: ['显存余量充足'], patch: {} })
+    }
     if (init.method === 'POST') {
       if (path.endsWith('/import'))
         return Response.json({ project, added: 1, duplicates: 0, warnings: [] })
@@ -170,6 +174,11 @@ it('preserves wizard input across steps, checks the bridge cancel, creates once 
   })
   const app = render(<App />)
   fireEvent.click(await screen.findByText('新建项目'))
+  await screen.findByText(/推荐训练/)
+  expect(screen.getByText(/模拟硬件 · 仅供测试/)).toBeTruthy()
+  expect(screen.getByText(/按默认配置估算/)).toBeTruthy()
+  expect(screen.getByText(/显存余量充足/)).toBeTruthy()
+  expect(screen.queryByText(/本机 · 推荐训练/)).toBeNull()
   fireEvent.click(screen.getByRole('radio', { name: /角色/ }))
   fireEvent.click(screen.getByText('下一步'))
   fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: '冬日' } })

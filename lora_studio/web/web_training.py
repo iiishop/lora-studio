@@ -1,7 +1,6 @@
 """Version-bound training plans. Only server-issued run and artifact IDs cross HTTP."""
 
 import math
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryFile
 from uuid import uuid4
@@ -11,6 +10,7 @@ from fastapi.responses import FileResponse
 
 from lora_studio.core import flow_exam
 from lora_studio.core import studio_core as core
+from lora_studio.web import hardware
 from lora_studio.web import web_crops as crops
 from lora_studio.web.web_labels import Input, Labels, slots
 from lora_studio.web.web_runs import ACTIVE, log, now, restore
@@ -45,27 +45,6 @@ def fields(model):
 
 def public(run):
     return {k: v for k, v in run.items() if not k.startswith("_")}
-
-
-def gpu():
-    try:
-        stats = subprocess.check_output(
-            [
-                "nvidia-smi",
-                "--query-gpu=memory.free,memory.total",
-                "--format=csv,noheader,nounits",
-            ],
-            timeout=3,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        available, total = map(int, stats.splitlines()[0].split(","))
-        return (
-            "warning" if available < 10000 else "ok",
-            f"显存可用 {available} / {total} MiB，请核对 ComfyUI 占用 · {now()}",
-        )
-    except (OSError, subprocess.SubprocessError, IndexError, ValueError):
-        return "warning", "未检测到显存，请核对 GPU 与 ComfyUI 占用 · " + now()
 
 
 def normalize(field, value):
@@ -270,8 +249,8 @@ def training_routes(catalog, read, view, index_rows, profiles, manager):
             for title, path in training.dependencies(cfg).items():
                 if not path or not path.is_file():
                     add("base", f"缺少{title}，请配置 {path or '模型目录并重启工作台'}")
-            level, message = gpu()
-            add("gpu", message, level)
+            advice = hardware.advise(model, params, hardware.gpu(), hardware.disk(parent))
+            add("gpu", " · ".join(advice["reasons"]), advice["level"])
         offset = 0
         history = manager.history(pid)
         if any(r["status"] in ACTIVE for r in history):

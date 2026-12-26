@@ -68,7 +68,10 @@ def ingest(path, kind):
 
 
 def item_photo(item):
-    image = photo(item["path"])
+    return item_region(item, photo(item["path"]))
+
+
+def item_region(item, image):
     if "region" not in item:
         return image
     l, t, r, b = item["region"]

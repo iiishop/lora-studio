@@ -116,7 +116,7 @@ def source_info(row, refresh):
 
 
 class Labels:
-    def __init__(self, project, data, rows, grouped, keys, refresh=None):
+    def __init__(self, project, data, rows, grouped, keys, refresh=None, *, metadata=None):
         self.project = project
         self.grouped = grouped
         self.cfg = cfg = data["config"]
@@ -135,7 +135,7 @@ class Labels:
             self.endpoint = ep.model_copy(update={"api_key": key})
         self.samples = {}
         self.skipped = {}
-        sources = {}
+        sources = {} if metadata is None else metadata
         refresh_source = next(
             (a.source_id for a in project.items if refresh and a.crop_id == refresh),
             None,
@@ -156,6 +156,9 @@ class Labels:
                 continue
             try:
                 if asset.source_id not in sources:
+                    if metadata is not None:
+                        self.skipped[asset.id] = "invalid"
+                        continue
                     sources[asset.source_id] = source_info(
                         rows[asset.id],
                         refresh == "*" or refresh_source == asset.source_id,

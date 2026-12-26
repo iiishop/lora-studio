@@ -60,7 +60,16 @@ class GroupEdit(Input):
     word: Word
 
 
+class ComparisonTarget(Input):
+    source_id: Text
+    source_version: Text
+    item_id: Text
+    crop_id: Text | None
+    crop_version: Text | None
+
+
 class Patch(Input):
+    comparison: list[ComparisonTarget] | None = Field(default=None, min_length=2)
     groups: list[GroupEdit] = Field(default_factory=list)
     version: Text
     name: Text | None = None
@@ -354,6 +363,78 @@ def assets(data, task, pid):
         )
 
 
+def check_comparison(pid, body, rows, cfg):
+    """Bind all previewed references to the current files under the project writer."""
+    targets = body.comparison
+    selected = {edit.id for edit in body.items}
+    if (
+        body.model_fields_set - {"version", "items", "comparison"}
+        or not selected
+        or len(selected) != len(body.items)
+        or any(
+            edit.model_fields_set != {"id", "excluded"} or not edit.excluded
+            for edit in body.items
+        )
+    ):
+        raise HTTPException(422, "invalid_comparison")
+
+    by_crop = targets[0].crop_id is not None
+    versions = {}
+    compared = set()
+    for ref in targets:
+        key = ref.item_id if by_crop else ref.source_id
+        if (
+            key in compared
+            or (ref.crop_id is not None) != by_crop
+            or (ref.crop_version is not None) != by_crop
+        ):
+            raise HTTPException(422, "invalid_comparison")
+        compared.add(key)
+        row = rows.get(ref.item_id)
+        if (
+            not row
+            or row.get("web_excluded")
+            or crops.source_id(pid, row) != ref.source_id
+        ):
+            raise HTTPException(409, "stale_source")
+        if ref.source_id not in versions:
+            image, token = preview_source(row, ref.source_version)
+            versions[ref.source_id] = image.size, token
+        size, token = versions[ref.source_id]
+        if token != ref.source_version:
+            raise HTTPException(409, "stale_source")
+        if by_crop:
+            try:
+                crop = crops.describe(
+                    ref.item_id, row, size, token, cfg.get("res", 512)
+                )
+            except (HTTPException, ValueError, TypeError):
+                raise HTTPException(409, "stale_crop") from None
+            if crop.crop_id != ref.crop_id or crop.crop_version != ref.crop_version:
+                raise HTTPException(409, "stale_crop")
+
+    allowed = (
+        compared
+        if by_crop
+        else {
+            aid
+            for aid, row in rows.items()
+            if not row.get("web_excluded") and crops.source_id(pid, row) in compared
+        }
+    )
+    if not selected < allowed:
+        raise HTTPException(422, "invalid_comparison")
+
+
+def preview_source(row, expected):
+    try:
+        return crops.load_image(row, expected)
+    except HTTPException:
+        if expected is None:
+            raise
+        raise HTTPException(409, "stale_source") from None
+
+
 def edit_row(row, edit):
     if edit.excluded is not None:
         row["web_excluded"] = edit.excluded
@@ -557,6 +638,17 @@ def project_routes(root, models, tasks, training):
             db.execute("INSERT OR REPLACE INTO recent VALUES (?)", (str(folder),))
             return result
 
+    @router.get("/{pid}/diagnostics")
+    def diagnostics(pid: str):
+        from lora_studio.web.diagnostics import diagnose
+
+        file = catalog.file(pid)
+        raw, data = read(file)
+        project = view(file, raw, data)
+        task, _ = profiles(data)
+        grouped = bool({"skin", "outfit"}.intersection(task.triggers))
+        return diagnose(project, data, index_rows(data, pid), grouped)
+
     @router.get("/{pid}")
     def get(pid: str) -> Project:
         file = catalog.file(pid)
@@ -573,6 +665,9 @@ def project_routes(root, models, tasks, training):
     def patch(pid: str, body: Patch) -> Project:
         with catalog.writer():
             file, raw, data = current(pid, body.version)
+            rows = index_rows(data, pid)
+            if body.comparison is not None:
+                check_comparison(pid, body, rows, data["config"])
             for key in ("name", "trigger"):
                 value = getattr(body, key)
                 if value is not None:
@@ -580,7 +675,6 @@ def project_routes(root, models, tasks, training):
             if body.task_type or body.base_model:
                 task, model = profiles(data)
                 configure(data, body.task_type or task.id, body.base_model or model.id)
-            rows = index_rows(data, pid)
             if body.groups:
                 edit_groups(rows.values(), data, pid, body.groups)
             for edit in body.items:
@@ -599,14 +693,14 @@ def project_routes(root, models, tasks, training):
             return Report(project=commit(file, data, raw), **report)
 
     @router.get("/{pid}/items/{aid}/thumbnail")
-    def thumbnail(pid: str, aid: str):
+    def thumbnail(pid: str, aid: str, source_version: str | None = None):
         _, data = read(catalog.file(pid))
         row = index_rows(data, pid).get(aid)
         if row is None or Path(row["path"]).suffix.lower() not in core.EXT:
             raise HTTPException(404, "item_not_found")
         try:
-            crops.registered(row)
-            return crops.response(core.item_photo(row), thumb=True)
+            image, _ = preview_source(row, source_version)
+            return crops.response(core.item_region(row, image), thumb=True)
         except (ValueError, OSError, Image.DecompressionBombError):
             raise HTTPException(404, "thumbnail_unavailable") from None
 
@@ -629,9 +723,9 @@ def project_routes(root, models, tasks, training):
         return crops.response(image)
 
     @router.get("/{pid}/sources/{sid}/thumbnail")
-    def source_thumb(pid: str, sid: str):
+    def source_thumb(pid: str, sid: str, source_version: str | None = None):
         group, _, _ = source_data(pid, sid)
-        image, _ = crops.load_image(next(iter(group.values())))
+        image, _ = preview_source(next(iter(group.values())), source_version)
         return crops.response(image, thumb=True)
 
     @router.put("/{pid}/sources/{sid}/crops")
