@@ -20,7 +20,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y xvfb xauth python3-tk
       - run: uv sync --locked
-      - run: xvfb-run -a uv run --locked python -m pytest --offline-training -v -rs
+      - run: xvfb-run -a uv run --locked python -m pytest tests --offline-training -v -rs
       - working-directory: frontend
         run: |
           npm ci
