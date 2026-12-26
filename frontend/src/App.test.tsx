@@ -32,6 +32,7 @@ it('withholds partial results on HTTP failure and reloads all endpoints on retry
   expect(screen.queryByRole('button')).toBeNull()
   expect(await screen.findByText('合成模型')).toBeTruthy()
   expect(screen.getByText('示例类型')).toBeTruthy()
+  expect(await screen.findByText(/还没有项目/)).toBeTruthy()
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     ...Object.keys(responses),
     ...Object.keys(responses),
