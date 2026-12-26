@@ -341,3 +341,108 @@ def test_undo_scoped_to_source_and_distinct_from_copy(api, tmp_path):
     again = ok(put(api, src, new["frame"], [a, copy, b]))
     assert again["frame"]["crops"][2]["excluded"]
     assert again["project"]["items"][2]["word"] == "second"
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+@pytest.mark.parametrize("mode", ["serial", "batched", "undo"])
+def test_copy_chain_assignment(api, tmp_path, excluded, mode):
+    src, _, frame = setup_frame(api, tmp_path)
+    a, b, c = crop(), crop(0.25), crop(0.5)
+    original = [a, b, c]
+    project = ok(put(api, src, frame, original))["project"]
+    first, middle, _ = project["items"]
+    ok(
+        change(
+            api,
+            project,
+            items=[
+                {
+                    "id": first["id"],
+                    "word": "first",
+                    "shared": excluded,
+                    "excluded": not excluded,
+                },
+                {
+                    "id": middle["id"],
+                    "word": "second",
+                    "shared": not excluded,
+                    "excluded": excluded,
+                },
+            ],
+        )
+    )
+    file = tmp_path / "demo/project.json"
+    data = json.loads(file.read_bytes())
+    data["items"][1]["caption"] = "reviewed"
+    file.write_text(json.dumps(data))
+    frame = ok(requests.get(api + src))
+    copies = []
+    parent = b
+    for _ in range(3):
+        parent = dict(crop(0.25), from_id=parent["crop_id"])
+        copies.append(parent)
+    if mode == "undo":
+        frame = ok(put(api, src, frame, [a, c], confirm_delete=True))["frame"]
+    else:
+        for n in range(1, 4 if mode == "serial" else 2):
+            frame = ok(put(api, src, frame, original + copies[:n]))["frame"]
+    # The last child precedes both its parent and the original in the PUT.
+    ordered = [a, *reversed(copies), c, b]
+    saved = ok(put(api, src, frame, ordered))
+    reopened = ok(write(api, {"directory": str(file.parent)}, "/open"))
+    assert reopened["items"] == saved["project"]["items"]
+    assert len({row["id"] for row in reopened["items"]}) == 6
+    crops = ok(requests.get(api + src))["crops"]
+    assert [row["crop_id"] for row in crops] == [row["crop_id"] for row in ordered]
+    for i in (1, 2, 3, 5):
+        row = reopened["items"][i]
+        assert row["word"] == "second" and row["shared"] is not excluded
+        assert row["excluded"] is excluded
+        assert row["has_results"] == (i == 5 and mode != "undo")
+        for target in ("vision", "blip", "train"):
+            assert sample(api, src, crops[i], target).status_code == (
+                409 if excluded else 200
+            )
+
+
+def test_invalid_copy_graph_is_atomic(api, tmp_path):
+    src, path, frame = setup_frame(api, tmp_path)
+    a, b = crop(), crop(0.5)
+    p = ok(put(api, src, frame, [a, b]))["project"]
+    other = path.parent / "other" / path.name
+    other.parent.mkdir()
+    other.write_bytes(path.read_bytes())
+    p = ok(scan(api, p, path.parent))["project"]
+    second = f"/{p['id']}/sources/{p['items'][-1]['source_id']}"
+    foreign = crop()
+    ok(put(api, second, ok(requests.get(api + second)), [foreign]))
+    frame = ok(requests.get(api + src))
+    file = tmp_path / "demo/project.json"
+    before = file.read_bytes()
+    x, y = crop(), crop()
+    for invalid in [
+        [dict(x, from_id=str(uuid4()))],
+        [dict(x, from_id=foreign["crop_id"])],
+        [dict(x, from_id=x["crop_id"])],
+        [dict(x, from_id=y["crop_id"]), dict(y, from_id=x["crop_id"])],
+        [dict(b, from_id=x["crop_id"]), dict(x, from_id=b["crop_id"])],
+    ]:
+        response = put(api, src, frame, [a, crop(), *invalid])
+        assert response.status_code == 422
+        assert response.json()["detail"] == "invalid_origin_crop"
+        assert file.read_bytes() == before
+
+
+def test_copy_before_new_parent_keeps_pending_caption_on_parent(api, tmp_path):
+    src, _, _ = setup_frame(api, tmp_path)
+    file = tmp_path / "demo/project.json"
+    data = json.loads(file.read_bytes())
+    data["items"][0].update(caption="source note", outfit="second", web_excluded=True)
+    file.write_text(json.dumps(data))
+    frame = ok(requests.get(api + src))
+    parent = crop()
+    child = dict(crop(), from_id=parent["crop_id"])
+    saved = ok(put(api, src, frame, [child, parent]))
+    copy, original = saved["project"]["items"]
+    assert original["has_results"] and not copy["has_results"]
+    assert copy["excluded"] and copy["word"] == "second"

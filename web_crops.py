@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from copy import deepcopy
+from graphlib import CycleError, TopologicalSorter
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
@@ -239,6 +240,30 @@ def assignment(row):
     }
 
 
+def resolve_assignments(selections, old, deleted, base, source):
+    """Validate every edge, including retained provenance on already saved rows."""
+    graph = {c.crop_id: (c.from_id,) if c.from_id else () for c in selections}
+    origins = dict(old)
+    try:
+        for key in TopologicalSorter(graph).static_order():
+            if key in old:
+                continue
+            if key not in graph:  # Implicit predecessor outside this source and PUT.
+                raise HTTPException(422, "invalid_origin_crop")
+            if key in deleted:
+                saved = deleted[key]
+                if saved["source"] != source:
+                    raise HTTPException(422, "invalid_crop_id")
+                origins[key] = saved["assignment"]
+            elif graph[key]:
+                origins[key] = origins[graph[key][0]]
+            else:
+                origins[key] = base
+    except CycleError:
+        raise HTTPException(422, "invalid_origin_crop") from None
+    return origins
+
+
 def replace(data, rows, group, body, size):
     old = {identity(aid, row)["crop_id"]: row for aid, row in group.items()}
     ids = {c.crop_id for c in body.crops}
@@ -266,6 +291,8 @@ def replace(data, rows, group, body, size):
     meta = data["config"].setdefault("workflow", {}).setdefault("workbench", {})
     deleted = meta.setdefault("deleted_crops", {})
     source = source_id("", base)
+    origins = resolve_assignments(body.crops, old, deleted, base, source)
+    pending = old.get(None)
     for key, previous_row in old.items():
         if key and key not in ids:
             deleted[key] = {"source": source, "assignment": assignment(previous_row)}
@@ -278,20 +305,13 @@ def replace(data, rows, group, body, size):
         existing = old.get(c.crop_id)
         if existing is not None:
             row = deepcopy(existing)
-        elif c.crop_id in deleted:
-            saved = deleted.pop(c.crop_id)
-            if saved["source"] != source:
-                raise HTTPException(422, "invalid_crop_id")
-            row = assignment(saved["assignment"])
-            row.update(path=base["path"], web_id=uuid4().hex, caption="")
-        elif not result and None in old and not c.from_id:
-            row = deepcopy(old[None])
+        elif pending is not None and not c.from_id and c.crop_id not in deleted:
+            row = deepcopy(pending)
+            pending = None
         else:
-            if c.from_id and c.from_id not in old:
-                raise HTTPException(422, "invalid_origin_crop")
-            parent = old[c.from_id] if c.from_id else base
-            row = assignment(parent)
-            row.update(path=parent["path"], web_id=uuid4().hex, caption="")
+            row = assignment(origins[c.crop_id])
+            row.update(path=base["path"], web_id=uuid4().hex, caption="")
+            deleted.pop(c.crop_id, None)
         previous = row.get("region", [0, 0, *size])
         if (
             existing is None
