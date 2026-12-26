@@ -33,6 +33,7 @@ export function Canvas({
   add,
   update,
   draft,
+  effective,
   show,
   remove,
   page,
@@ -50,6 +51,7 @@ export function Canvas({
   add: (box: Rect) => void
   update: (r: Selection, delay?: boolean) => void
   draft?: DraftRect
+  effective?: Rect
   show: (r?: DraftRect) => void
   remove: () => void
   page: (n: number) => void
@@ -201,7 +203,7 @@ export function Canvas({
           ? { x, y, w: 0, h: 0 }
           : edge === 'move'
             ? pixels(row.box, image)
-            : s.effective(row, pixels(row.box, image)),
+            : (s.effective(row, pixels(row.box, image)) ?? pixels(row.box, image)),
     }
   }
   function track(e: PointerEvent, end = false) {
@@ -384,7 +386,18 @@ export function Canvas({
                 const selected = !draft?.fresh && r.crop_id === active
                 const moving = selected && !!draft
                 const outer = moving ? draft : pixels(r.box, image)
-                const actual = s.effective(r, outer)
+                const actual = selected ? effective : s.effective(r, outer)
+                if (!actual)
+                  return (
+                    <div
+                      key={r.crop_id}
+                      className="region outer-box"
+                      data-crop={r.crop_id}
+                      style={position(outer)}
+                    >
+                      <span>{number(i)}</span>
+                    </div>
+                  )
                 const inset = actual.w !== outer.w || actual.h !== outer.h
                 return (
                   <div key={r.crop_id}>
@@ -412,7 +425,10 @@ export function Canvas({
                 )
               })}
             {draft?.fresh && (
-              <div className="region active moving" style={position(draft)}>
+              <div
+                className={effective ? 'region active moving' : 'region outer-box'}
+                style={position(draft)}
+              >
                 <span>{number(rows.length)} · 草稿</span>
               </div>
             )}

@@ -178,3 +178,12 @@ it('keeps training target in the enlarged preview', async () => {
   fireEvent.click(screen.getByLabelText('放大裁切预览'))
   expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('训练输出')
 })
+it('withdraws the unverified preview and bright border until the matching receipt', async () => {
+  const { ack } = await setup(true)
+  fireEvent.load(screen.getByAltText('校正后的原图'))
+  fireEvent.change(screen.getByLabelText('目标尺寸'), { target: { value: '768' } })
+  expect(screen.queryByText('待保存后核对取景')).toBeTruthy()
+  expect(document.querySelector('.region.active,.crop-preview svg,.crop-preview img')).toBeNull()
+  await act(async () => ack())
+  expect(document.querySelector('.region.active')).toBeTruthy()
+})

@@ -100,7 +100,7 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
             )
               throw Error()
             accept(latest)
-            load(new Session(p.id, frame, memory.active, update, accept))
+            load(new Session(p.id, frame, memory.active, update, accept, latest.items))
           })
         }
         const match =
@@ -109,7 +109,7 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
               matches(x, filter) &&
               x.crop_id === (selected.source_id === sid ? selected.crop_id : memory.active),
           ) ?? items.find((x) => matches(x, filter))
-        load(new Session(p.id, frame, match?.crop_id ?? memory.active, update, accept))
+        load(new Session(p.id, frame, match?.crop_id ?? memory.active, update, accept, items))
       })
       .catch(() => {
         if (valid) fail(true)
@@ -263,9 +263,18 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
     [ids, all, filter, sid, s, p.id],
   )
   const source = path + '/image?source_version=' + encodeURIComponent(s?.frame.source_version ?? '')
+  // A freshly drawn original-aspect region is uncropped by definition.
+  // All other effective boundaries come from the matching server geometry.
+  const effective = draft?.fresh
+    ? ratio === '原比例'
+      ? draft
+      : undefined
+    : s && row
+      ? s.effective(row, draft ?? pixels(row.box, { w: s.frame.width, h: s.frame.height }))
+      : undefined
   const info = s && items.length > 0 && (
     <Inspector
-      {...{ s, items, draft, source, add, remove, copy, previewState }}
+      {...{ s, items, draft, effective, source, add, remove, copy, previewState }}
       update={edit}
       coordinates={() => !s.leaving && open('edit')}
       focus={(r, smooth) => {
@@ -342,7 +351,21 @@ export function Framing({ p, view, gate, accept, status, back, tell }: Props) {
       {s ? (
         <Canvas
           key={sid + s.frame.source_version}
-          {...{ s, memory, add, draft, show, remove, page, focus, retry, back, ratio, setRatio }}
+          {...{
+            s,
+            memory,
+            add,
+            draft,
+            effective,
+            show,
+            remove,
+            page,
+            focus,
+            retry,
+            back,
+            ratio,
+            setRatio,
+          }}
           update={edit}
           url={source}
           coordinates={() => !s.leaving && open('new')}
@@ -529,7 +552,7 @@ function Recovery({
             disabled={busy}
             onClick={() => {
               if (latest) accept(latest.project)
-              s.discard(latest?.frame ?? s.frame)
+              s.discard(latest?.frame ?? s.frame, latest?.project.items)
               if (!latest && error) back()
             }}
           >

@@ -111,6 +111,7 @@ export function Inspector({
   s,
   items,
   draft,
+  effective: rect,
   source,
   update,
   add,
@@ -123,6 +124,7 @@ export function Inspector({
   s: Session
   items: Item[]
   draft?: DraftRect
+  effective?: Rect
   source: string
   update: (r: Selection) => void
   add: (r: Rect) => void
@@ -137,7 +139,6 @@ export function Inspector({
     row = rows[i]
   const image = { w: s.frame.width, h: s.frame.height }
   const outer = draft ?? (row && pixels(row.box, image))
-  const rect = draft?.fresh ? draft : row && s.effective(row, outer)
   const receipt = !s.dirty && !draft ? s.frame.crops.find((c) => c.crop_id === active) : undefined
   const [target, choose] = useState('vision')
   const list = useRef<HTMLDivElement>(null)
@@ -151,7 +152,9 @@ export function Inspector({
     s.edit(result, active)
   }
   function owner(r: Selection) {
-    return group(items.find((x) => x.crop_id === r.crop_id || x.crop_id === r.from_id) ?? items[0])
+    const item = s.owner(r, items)
+    if (!item) return '归属待核对'
+    return (item.excluded ? '已排除 · ' : '') + group(item)
   }
   const full = { x: 0, y: 0, ...image }
   const src =
@@ -263,7 +266,7 @@ export function Inspector({
               </svg>
             </svg>
           ) : (
-            <small>确认选区后显示实际裁切图</small>
+            <small>{outer ? '待保存后核对取景' : '确认选区后显示实际裁切图'}</small>
           )}
         </div>
       )}
