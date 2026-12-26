@@ -1,0 +1,185 @@
+"""Local read-only HTTP workbench and optional desktop host."""
+
+import argparse
+import json
+import socket
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from workbench import (
+    ModelRegistry,
+    TaskTypeProfile,
+    TaskTypeRegistry,
+    builtin_models,
+    builtin_tasks,
+)
+
+ROOT = Path(__file__).resolve().parent
+DIST = ROOT / "frontend/dist"
+HOST = "127.0.0.1"
+
+
+class Entry(BaseModel):
+    id: str
+    name: str
+
+
+class ModelEntry(Entry):
+    status: str
+    resolutions: tuple[int, ...]
+    caption_modes: tuple[str, ...]
+    defaults: dict
+
+
+def list_projects(root: Path) -> list[Entry]:
+    """Read only first-level project files, never return their settings or source paths."""
+    entries = []
+    try:
+        folders = sorted(root.iterdir())
+    except FileNotFoundError:
+        return []
+    for folder in folders:
+        path = folder / "project.json"
+        if folder.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        name = data.get("config", {}).get("name")
+        entries.append(Entry(id=folder.name, name=name or folder.name))
+    return entries
+
+
+def create_app(
+    *,
+    dist: Path = DIST,
+    projects: Path = ROOT / "projects",
+    models: ModelRegistry | None = None,
+    tasks: TaskTypeRegistry | None = None,
+):
+    models = models if models is not None else builtin_models()
+    tasks = tasks if tasks is not None else builtin_tasks()
+    app = FastAPI(docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "localhost"])
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/registry/models")
+    def model_list() -> dict[str, list[ModelEntry]]:
+        return {
+            "items": [
+                ModelEntry(
+                    id=m.id,
+                    name=m.name,
+                    status=m.status,
+                    resolutions=m.resolutions,
+                    caption_modes=m.caption_modes,
+                    defaults=m.adapter.defaults() if m.adapter is not None else {},
+                )
+                for m in models
+            ]
+        }
+
+    @app.get("/api/registry/task-types")
+    def task_list() -> dict[str, list[TaskTypeProfile]]:
+        return {"items": list(tasks)}
+
+    @app.get("/api/projects")
+    def project_list() -> dict[str, list[Entry]]:
+        try:
+            return {"items": list_projects(projects)}
+        except (OSError, ValueError, AttributeError):
+            raise HTTPException(503, "Project index unavailable") from None
+
+    if dist.is_dir():
+        app.mount("/", StaticFiles(directory=dist, html=True))
+    return app
+
+
+@contextmanager
+def serve(app: FastAPI, port: int = 0):
+    # Keep the same bound socket from port allocation through Uvicorn startup.
+    with socket.socket() as sock:
+        sock.bind((HOST, port))
+        url = f"http://{HOST}:{sock.getsockname()[1]}"
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app, host=HOST, proxy_headers=False, access_log=False, log_level="warning"
+            )
+        )
+        thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = monotonic() + 10
+            while not server.started:
+                if not thread.is_alive() or monotonic() >= deadline:
+                    raise RuntimeError("Local service failed to start")
+                thread.join(0.02)
+            yield url
+        finally:
+            server.should_exit = True
+            thread.join(5)
+            if thread.is_alive():
+                raise RuntimeError("Local service failed to stop")
+
+
+def desktop(url: str):
+    import webview
+
+    window = webview.create_window("LoRA Studio", url, width=1200, height=800)
+
+    def choose(dialog):
+        if window.get_current_url() != url + "/":
+            raise PermissionError("Local workbench only")
+        paths = window.create_file_dialog(dialog)
+        return paths[0] if paths else None
+
+    def choose_directory():
+        return choose(webview.FileDialog.FOLDER)
+
+    def choose_file():
+        return choose(webview.FileDialog.OPEN)
+
+    window.expose(choose_directory, choose_file)
+    webview.start()
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=0, help="0 selects a free loopback port")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dev", action="store_true", help="API for Vite, no build or GUI required")
+    mode.add_argument(
+        "--browser", action="store_true", help="Serve frontend/dist without a desktop"
+    )
+    args = parser.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        parser.error("port must be between 0 and 65535")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if not args.dev and not (DIST / "index.html").is_file():
+        raise SystemExit("Build frontend first: cd frontend && npm ci && npm run build")
+    with serve(create_app(), args.port) as url:
+        print(url, flush=True)
+        if args.dev or args.browser:
+            try:
+                Event().wait()
+            except KeyboardInterrupt:
+                pass
+        else:
+            desktop(url)
+
+
+if __name__ == "__main__":
+    main()

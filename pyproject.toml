@@ -1,0 +1,19 @@
+[project]
+name = "lora-studio"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1", "pydantic>=2.10,<3", "uvicorn>=0.34,<1",
+    "pillow>=11", "opencv-python-headless>=4.10", "numpy>=2",
+    "requests>=2.32", "toml>=0.10", "safetensors>=0.5",
+]
+
+[project.optional-dependencies]
+desktop = ["pywebview>=6,<7"]
+
+[dependency-groups]
+dev = ["pywebview>=6,<7", "pytest>=8,<10", "tkinterdnd2>=0.4"]
+
+[tool.pytest.ini_options]
+python_files = ["test_*.py"]
+addopts = "--ignore=test_load_dit.py --ignore=test_load_te.py --ignore=test_load_te2.py"
