@@ -8,6 +8,7 @@ import type { Gate } from '../framing/Framing'
 import { Dialog } from '../common'
 import {
   active,
+  jobNotice,
   catalog,
   complete,
   destination,
@@ -38,7 +39,7 @@ type Props = {
   word: string
   status: (s: string) => void
   go: (step: number) => void
-  tell: (note: string) => void
+  tell: (note: string, kind?: string, warning?: boolean) => void
 }
 
 export function Labels(props: Props) {
@@ -226,37 +227,42 @@ function Workspace({
       setTested('')
     })
   }
+  // Both polling and cancellation can return another window's newer project.
+  // Keep the original version for reconciliation if any draft would be rebased.
+  function receiveJob(next: State) {
+    const changed = next.rows.some((r, i) => {
+      const old = rows[i]
+      return (
+        !old ||
+        r.crop_id !== old.crop_id ||
+        r.crop_version !== old.crop_version ||
+        r.group !== old.group ||
+        r.prefix !== old.prefix ||
+        Object.keys(liveDrafts.current[r.crop_id]?.texts ?? {}).some(
+          (k) => r.texts[k as Slot] !== old.texts[k as Slot],
+        )
+      )
+    })
+    if (
+      next.job?.id !== job?.id ||
+      next.rows.length !== rows.length ||
+      changed ||
+      JSON.stringify(next.settings) !== JSON.stringify(state.settings)
+    ) {
+      block(true)
+      fail('项目或任务已变化，请核对最新版本')
+      return
+    }
+    apply(next)
+    if (next.job && !active(next.job)) {
+      const notice = jobNotice(next.job, next.pending)
+      tell(notice.message, 'project', notice.warning)
+    }
+  }
   useEffect(() => {
     if (!running || busy || stale) return
     const timer = setTimeout(
-      () =>
-        void run('同步中', async () => {
-          const latest = await request<State>(path)
-          const oldRows = new Map(rows.map((r) => [r.crop_id, r]))
-          if (
-            latest.job?.id !== job?.id ||
-            latest.rows.length !== rows.length ||
-            latest.rows.some(
-              (r, i) =>
-                r.crop_id !== rows[i].crop_id ||
-                r.crop_version !== rows[i].crop_version ||
-                r.group !== rows[i].group ||
-                r.prefix !== rows[i].prefix,
-            ) ||
-            latest.rows.some((r) =>
-              Object.keys(liveDrafts.current[r.crop_id]?.texts ?? {}).some(
-                (k) => r.texts[k as Slot] !== oldRows.get(r.crop_id)?.texts[k as Slot],
-              ),
-            ) ||
-            JSON.stringify(latest.settings) !== JSON.stringify(state.settings)
-          ) {
-            block(true)
-            fail('项目或任务已变化，请核对最新版本')
-            return
-          }
-          apply(latest)
-          if (!active(latest.job)) tell('任务已结束，请查看明细')
-        }),
+      () => void run('同步中', async () => receiveJob(await request<State>(path))),
       650,
     )
     return () => clearTimeout(timer)
@@ -310,6 +316,13 @@ function Workspace({
       tell('端点配置已保存')
     })
   }
+  const planTrigger = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (!busy && !plan && planTrigger.current) {
+      planTrigger.current.focus()
+      planTrigger.current = null
+    }
+  }, [busy, plan])
   function prepare(scope: Scope, overwrite = false) {
     if (locked || conflict) return
     if (dirty) {
@@ -320,6 +333,8 @@ function Workspace({
       show(true)
       return
     }
+    planTrigger.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
     void run('核对范围…', async () => {
       const result = await request<Plan>(path + '/plan', {
         version,
@@ -349,7 +364,7 @@ function Workspace({
   }
   function cancel() {
     void run('正在停止派发', async () =>
-      apply(await request<State>(path + '/cancel', { job_id: job?.id })),
+      receiveJob(await request<State>(path + '/cancel', { job_id: job?.id })),
     )
   }
   const undo = current?.texts[slot] !== undefined ? (row.texts[slot] ?? '') : history[key]

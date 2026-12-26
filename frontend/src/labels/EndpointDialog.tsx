@@ -189,18 +189,20 @@ export function EndpointDialog({
                   </label>
                 ))}
               </div>
-              {target && (
-                <p className={target.local ? '' : 'warn'}>
-                  测试仅向 {target.host} 发送合成图和测试指令。
-                  {!target.local && '外部服务可能收费。'}
-                </p>
-              )}
             </>
           )}
         </fieldset>
-        <p role="status">{busy || result || '保存配置不会自动测试连接'}</p>
       </div>
-      <footer>
+      <footer className="dispatch">
+        <div className="dispatch-info">
+          {!blip && target && (
+            <p className={target.local ? '' : 'warn'}>
+              测试仅向 {target.host} 发送合成图和测试指令。
+              {!target.local && '外部服务可能收费。'}
+            </p>
+          )}
+          <p role="status">{busy || result || '保存配置不会自动测试连接'}</p>
+        </div>
         <button disabled={!valid || !!busy} onClick={() => run(true)}>
           测试连接
         </button>

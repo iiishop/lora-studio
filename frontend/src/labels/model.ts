@@ -159,3 +159,24 @@ export function summary(job: Job) {
 export function entries(state: State) {
   return [...(state.job?.entries ?? []), ...state.pending]
 }
+
+export function jobNotice(job: Job, pending: Entry[]) {
+  const count = (status: Entry['status']) => job.entries.filter((e) => e.status === status).length
+  const success = count('success'),
+    failed = count('failed'),
+    cancelled = count('cancelled')
+  const check = job.entries.length - success - failed - cancelled
+  const parts = [
+    job.status === 'cancelled' ? '已停止' : job.status === 'interrupted' ? '任务已中断' : '',
+    success > 0 && success + ' 档成功',
+    failed > 0 && failed + ' 档失败',
+    cancelled > 0 && cancelled + ' 档未执行',
+    check > 0 && check + ' 档待核对',
+    pending.length > 0 && '上批还有 ' + pending.length + ' 档待处理',
+  ]
+  return {
+    message: parts.filter(Boolean).join(' · ') || '请查看任务明细',
+    warning:
+      job.status !== 'done' || !success || success !== job.entries.length || pending.length > 0,
+  }
+}

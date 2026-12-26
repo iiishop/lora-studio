@@ -39,17 +39,7 @@ export function Confirmation({
   return (
     <Dialog title="核对发送范围" close={close} busy={busy}>
       <div className="body">
-        <h3>
-          {state.project.name} ·{' '}
-          {ep.backend === 'blip' ? '本机 BLIP' : ep.model + ' · ' + target?.host}
-        </h3>
-        {ep.backend === 'openai' && !target?.local && (
-          <p className="warn">裁切图和提示词将离开本机，可能收费。</p>
-        )}
-        <p>
-          {count} 个选区 · {targets.length} 档 · 备份后覆盖{' '}
-          {targets.filter((x) => x.overwrite).length} 档
-        </p>
+        <h3>{state.project.name}</h3>
         <p>仅处理去元数据的裁切图。展开每项核对提示内容。</p>
         {targets.map((t) => {
           const row = rows.get(t.crop_id)!
@@ -76,7 +66,17 @@ export function Confirmation({
           )
         })}
       </div>
-      <footer>
+      <footer className="dispatch">
+        <div className="dispatch-info">
+          <h3>{ep.backend === 'blip' ? '本机 BLIP' : ep.model + ' · ' + target?.host}</h3>
+          {ep.backend === 'openai' && !target?.local && (
+            <p className="warn">裁切图和提示词将离开本机，可能收费。</p>
+          )}
+          <p>
+            {count} 个选区 · {targets.length} 档 · 备份后覆盖{' '}
+            {targets.filter((x) => x.overwrite).length} 档
+          </p>
+        </div>
         <button data-first disabled={busy} onClick={close}>
           返回修改
         </button>
@@ -127,7 +127,9 @@ export function Batch({
     <>
       <button className="meter" onClick={() => show(true)}>
         <i style={{ transform: 'scaleX(' + done / Math.max(1, s.total) + ')' }} />
-        {!running && s.success === s.total && <Check />}
+        {job.status === 'done' && s.total > 0 && s.success === s.total && !state.pending.length && (
+          <Check />
+        )}
         {job.status === 'stopping' ? '正在停止' : running ? '正在打标' : '任务明细'}{' '}
         <Count n={done} /> / {s.total}
       </button>

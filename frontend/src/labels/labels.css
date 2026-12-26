@@ -167,9 +167,6 @@ main.labels-main {
 .connection .row {
   justify-content: space-between;
 }
-.connection [role='status'] {
-  color: var(--blue);
-}
 .connection .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -321,4 +318,55 @@ main.labels-main {
   .labels-grid .filter-list {
     max-height: 24rem;
   }
+}
+
+/* Leave authorization and its action together when the form or prompt scrolls. */
+.labels-main dialog[open]:has(> .dispatch) {
+  display: flex;
+  width: min(100% - 24px, max(600px, 34rem));
+  max-height: calc(100dvh - 24px);
+}
+.labels-main dialog:has(> .dispatch) > .body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.labels-main .dispatch {
+  gap: 8px;
+  justify-content: flex-end;
+}
+.dispatch-info {
+  flex: 0 0 100%;
+  line-height: 1.45;
+}
+.labels-main .dispatch-info p {
+  margin: 0;
+}
+.dispatch-info [role='status'] {
+  color: var(--blue);
+}
+.dispatch-info + button {
+  margin-right: auto;
+}
+.labels-main .connection fieldset {
+  gap: 10px;
+}
+.labels-main .connection label:not(.row) {
+  margin-block: 2px;
+}
+@media (max-height: 30rem) {
+  .labels-main dialog:has(> .dispatch) > :is(header, footer, .body) {
+    padding: 6px 14px;
+  }
+  .labels-main dialog:has(> .dispatch) > header {
+    min-height: 0;
+  }
+  .labels-main .dispatch {
+    gap: 6px;
+  }
+}
+.toast.caution {
+  background: #392e21;
+  border-color: #966f40;
+  color: var(--gold);
 }
