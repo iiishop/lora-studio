@@ -130,6 +130,7 @@ export function Workbench(registry: Registry) {
     [menu, expand] = useState(false)
   const gate = useRef<Gate | null>(null)
   const [cropStatus, cropState] = useState('')
+  const [labelBusy, setLabelBusy] = useState(false)
   const [exitPrompt, promptExit] = useState(false)
   const closing = useRef(false)
   const lock = useRef(false),
@@ -339,6 +340,7 @@ export function Workbench(registry: Registry) {
       }
     }
     cropState('')
+    setLabelBusy(false)
     if (n > 2 && stage <= 2) last.current = stage
     step(n)
     expand(false)
@@ -660,7 +662,10 @@ export function Workbench(registry: Registry) {
           accept={project}
           view={views.current.get(p.id)!}
           gate={gate}
-          status={cropState}
+          status={(message, pending) => {
+            cropState(message)
+            setLabelBusy(pending)
+          }}
           tell={tell}
           go={go}
           review={stage === 4}
@@ -832,7 +837,7 @@ export function Workbench(registry: Registry) {
             title="数据集体检"
             aria-label="数据集体检"
             aria-current={stage === 6 ? 'page' : undefined}
-            disabled={locked}
+            disabled={locked || (labeling && labelBusy)}
             onClick={() => go(6)}
           >
             <div className="station">

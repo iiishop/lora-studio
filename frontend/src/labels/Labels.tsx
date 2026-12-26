@@ -38,7 +38,7 @@ type Props = {
   view: View
   review: boolean
   word: string
-  status: (s: string) => void
+  status: (s: string, busy: boolean) => void
   go: (step: number) => void
   tell: (note: string, kind?: string, warning?: boolean) => void
 }
@@ -176,7 +176,10 @@ function Workspace({
     }
   }, [])
   useLayoutEffect(() => {
-    status(busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''))
+    status(
+      busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''),
+      !!busy,
+    )
     gate.current = {
       closeActive: running ? (fn) => requestExit(() => fn) : undefined,
       pending: () => dirty || !!busy || running || modal,

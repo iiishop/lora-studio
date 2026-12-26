@@ -444,3 +444,14 @@ it('opens the exact crop and conflict from diagnostics even with matching filena
   expect(await screen.findByText(/体检目标已变化/)).toBeTruthy()
   expect(screen.queryByLabelText('短档正文')).toBeNull()
 })
+
+it('disables the diagnostics shortcut until a review save settles', async () => {
+  const { saves, cancelled: finishSave } = await setup()
+  const shortcut = screen.getByRole('button', { name: '数据集体检' }) as HTMLButtonElement
+  fireEvent.change(screen.getByLabelText('中档正文'), { target: { value: 'moonlight' } })
+  fireEvent.click(screen.getByText('保存当前 · Ctrl+S'))
+  expect(saves).toHaveLength(1)
+  expect(shortcut.disabled).toBe(true)
+  await finishSave()
+  expect(shortcut.disabled).toBe(false)
+})
