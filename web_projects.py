@@ -130,6 +130,11 @@ def read(file):
         or not isinstance(data.get("items"), list)
     ):
         raise HTTPException(422, "invalid_project")
+    # Reconcile only the working copy. Version checks still use the exact file bytes.
+    for row in data["items"]:
+        if not isinstance(row, dict):
+            raise HTTPException(422, "invalid_project")
+        reconcile_pause(row)
     return raw, data
 
 
@@ -241,12 +246,35 @@ def mapping_key(row, data, pid):
     return digest(json.dumps([pid, root, name])), root, name
 
 
-def item_tags(row):
-    # Only explicitly paused rows store their tags outside the Tk fields.
-    # Older projects can have stale web_* copies after a Tk edit.
-    if row.get("web_shared"):
-        return row.get("web_word", ""), row.get("web_parts", [])
+def disk_tags(row):
     return row.get("outfit", ""), row.get("parts", [])
+
+
+def reconcile_pause(row):
+    # Web always writes the same empty pair on pause, including legacy projects.
+    # A later Tk change to either field supersedes the entire backup.
+    if row.get("web_shared") and disk_tags(row) != ("", []):
+        row.pop("web_word", None)
+        row.pop("web_parts", None)
+        row["web_manual"] = True
+
+
+def item_tags(row):
+    if row.get("web_shared") and disk_tags(row) == ("", []):
+        return row.get("web_word", ""), row.get("web_parts", [])
+    return disk_tags(row)
+
+
+def automatic_shared(row, root, grouped_roots):
+    if row.get("web_manual") or not root or root not in grouped_roots:
+        return False
+    path = Path(row["path"])
+    if not path.is_relative_to(root):
+        return False
+    # The import root and original path reconstruct the directory defaults even
+    # for old projects. No live directory scan or change of root on reimport.
+    group, parts = core.folder_tags(root, path)
+    return not group and disk_tags(row) == ("", parts)
 
 
 def edit_groups(rows, data, pid, edits):
@@ -277,12 +305,19 @@ def assets(data, task, pid):
     def origin(row):
         return row.get("web_root", data.get("last_root"))
 
-    grouped_roots = {origin(row) for row in data["items"] if source(row, data)}
+    grouped_roots = {
+        root
+        for row in data["items"]
+        if (root := origin(row))
+        and Path(row["path"]).is_relative_to(root)
+        and source(row, data)
+    }
     for aid, row in index_rows(data, pid).items():
         group = source(row, data)
         word, parts = item_tags(row)
-        automatic = not (group or word or parts or row.get("web_manual"))
-        shared = row.get("web_shared", automatic and origin(row) in grouped_roots)
+        shared = row.get("web_shared")
+        if shared is None:
+            shared = automatic_shared(row, origin(row), grouped_roots)
         tags = {}
         if grouped and not shared:
             tags["outfit"] = word
@@ -309,7 +344,9 @@ def assets(data, task, pid):
 def edit_row(row, edit):
     if edit.excluded is not None:
         row["web_excluded"] = edit.excluded
-    if edit.word is None and edit.shared is None:
+    if edit.word is None and (
+        edit.shared is None or edit.shared == row.get("web_shared")
+    ):
         return
     word, parts = item_tags(row)
     if edit.word is not None:

@@ -299,7 +299,8 @@ def test_increment_preserves_root_assignment(api, tmp_path, same_root, manual):
 
 
 @pytest.mark.parametrize("web_edit", [True, False])
-def test_tk_edits_survive_public_toggle(api, tmp_path, web_edit):
+@pytest.mark.parametrize("pause_first", [True, False])
+def test_tk_edits_survive_public_toggle(api, tmp_path, web_edit, pause_first):
     import studio
 
     folder = tmp_path / "P"
@@ -309,6 +310,8 @@ def test_tk_edits_survive_public_toggle(api, tmp_path, web_edit):
     j = p["items"][0]["id"]
     if web_edit:
         p = ok(change(api, p, items=[{"id": j, "word": "mint"}]))
+    if pause_first:
+        p = ok(change(api, p, items=[{"id": j, "shared": True}]))
     file = folder / "project.json"
     w = studio.Studio(tmp_path / "tk")
     try:
@@ -323,7 +326,9 @@ def test_tk_edits_survive_public_toggle(api, tmp_path, web_edit):
     assert (r["outfit"], r["parts"]) == ("silver", ["hat"])
     p = ok(write(api, {"directory": str(folder)}, "/open"))
     a = p["items"][0]
-    for flag in [True, False]:
+    assert a["shared"] is pause_first
+    assert a["prefix"] == ("hero" if pause_first else "hero, silver")
+    for flag in [False] if pause_first else [True, False]:
         p = ok(change(api, p, items=[{"id": j, "shared": flag}]))
         assert p["items"][0]["prefix"] == ("hero" if flag else "hero, silver")
     r = json.loads(file.read_text())["items"][0]
@@ -354,3 +359,82 @@ def test_legacy_web_backups_do_not_override_active_tk_tags(api, tmp_path):
     paused = ok(change(api, renamed, items=[{"id": a["id"], "shared": True}]))
     resumed = ok(change(api, paused, items=[{"id": a["id"], "shared": False}]))
     assert resumed["items"] == renamed["items"]
+
+
+@pytest.mark.parametrize(
+    "disk,expected",
+    [
+        (("", []), ("ice", ["coat"])),
+        (("silver", []), ("silver", [])),
+        (("", ["hat"]), ("", ["hat"])),
+        (("blue", ["hat"]), ("blue", ["hat"])),
+    ],
+)
+def test_paused_pair_survives_group_edit_and_rescan(api, tmp_path, disk, expected):
+    folder, root = tmp_path / "project", tmp_path / "src"
+    picture(root / "blue/coat/a.png")
+    p = ok(scan(api, ok(create(api, folder)), root))["project"]
+    a = p["items"][0]
+    paused = ok(change(api, p, items=[{"id": a["id"], "shared": True}]))
+    file = folder / "project.json"
+    data = json.loads(file.read_bytes())
+    row = data["items"][0]
+    assert (row["outfit"], row["parts"]) == ("", [])
+    row["outfit"], row["parts"] = disk
+    file.write_text(json.dumps(data))
+    before = file.read_bytes()
+    fresh = ok(write(api, {"directory": str(folder)}, "/open"))
+    assert (
+        change(api, paused, items=[{"id": a["id"], "shared": False}]).status_code == 409
+    )
+    assert file.read_bytes() == before
+    item = fresh["items"][0]
+    assert (item["word"], item["parts"]) == (disk if any(disk) else ("blue", ["coat"]))
+    renamed = ok(change(api, fresh, groups=[{"id": a["group_id"], "word": "ice"}]))
+    rescanned = ok(scan(api, renamed, root))["project"]
+    assert ok(requests.get(api + "/" + p["id"])) == rescanned
+    item = rescanned["items"][0]
+    assert item["shared"] and item["prefix"] == "hero"
+    assert (item["word"], item["parts"]) == expected
+    saved = json.loads(file.read_bytes())["items"][0]
+    assert (saved["outfit"], saved["parts"]) == disk
+    if any(disk):
+        assert "web_word" not in saved and "web_parts" not in saved
+    resumed = ok(change(api, rescanned, items=[{"id": a["id"], "shared": False}]))
+    assert ok(write(api, {"directory": str(folder)}, "/open")) == resumed
+    saved = json.loads(file.read_bytes())["items"][0]
+    assert (saved["outfit"], saved["parts"]) == expected
+
+
+@pytest.mark.parametrize("manual_parts", [None, [], ["pin"]])
+def test_nested_base_uses_imported_parts(api, tmp_path, manual_parts):
+    import binding
+
+    folder, root = tmp_path / "project", tmp_path / "src"
+    picture(root / "_base/hat+coat/a.png")
+    project = ok(scan(api, ok(create(api, folder)), root))["project"]
+    file = folder / "project.json"
+    data = json.loads(file.read_bytes())
+    data["config"]["role_mode"] = binding.ROLES[1]
+    if manual_parts is not None:
+        data["items"][0]["parts"] = manual_parts
+    file.write_text(json.dumps(data))
+    p = ok(write(api, {"directory": str(folder)}, "/open"))
+    other = tmp_path / "other"
+    picture(other / "red/a.png")
+    p = ok(scan(api, p, other))["project"]
+    assert not p["items"][0]["shared"]
+    picture(root / "blue/a.png")
+    p = ok(scan(api, p, root))["project"]
+    a = p["items"][0]
+    assert a["id"] == project["items"][0]["id"]
+    assert a["shared"] is (manual_parts is None)
+    assert a["prefix"] == ("hero, pin" if manual_parts else "hero")
+    parts = ["hat", "coat"] if manual_parts is None else manual_parts
+    assert a["parts"] == parts
+    p = ok(change(api, p, items=[{"id": a["id"], "shared": False}]))
+    p = ok(scan(api, p, root))["project"]
+    assert ok(write(api, {"directory": str(folder)}, "/open")) == p
+    assert not p["items"][0]["shared"]
+    assert p["items"][0]["prefix"] == ", ".join(["hero", *parts])
+    assert json.loads(file.read_bytes())["items"][0]["parts"] == parts
