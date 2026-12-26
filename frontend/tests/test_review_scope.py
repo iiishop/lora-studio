@@ -117,6 +117,8 @@ def test_large_text_canvas(review):
     page.get_by_role("button", name="画布多选区裁切").click()
     canvas = page.get_by_role("application")
     page.evaluate("document.documentElement.style.fontSize = '32px'")
+    # Wait for the hardware advice before measuring: it can wrap the top bar.
+    expect(page.locator(".hardware")).to_contain_text("推荐训练")
     for width, height in [(1440, 900), (1280, 760), (1080, 680)]:
         page.set_viewport_size({"width": width, "height": height})
         canvas.press("0")
@@ -126,3 +128,19 @@ def test_large_text_canvas(review):
             "e => e.offsetHeight <= 2 * parseFloat(getComputedStyle(e).fontSize)"
         )
         expect(page.locator(".open-inspector")).to_be_visible()
+        before = canvas.bounding_box()
+        toggle = page.get_by_role("button", name="素材轨折叠")
+        toggle.click()
+        expect(page.locator(".framing.reveal")).to_be_visible()
+        assert canvas.bounding_box() == before
+        toggle.click()
+        expect(page.locator(".framing.reveal")).to_have_count(0)
+        assert canvas.bounding_box() == before
+        toggle.click()
+        other = page.locator(".source[aria-current=false]")
+        label = other.get_attribute("aria-label")
+        other.click()
+        expect(page.locator(".source[aria-current=true]")).to_have_attribute("aria-label", label)
+        expect(page.locator(".framing.reveal")).to_have_count(0)
+        expect(page.locator(".region span").first).to_be_visible()
+        assert canvas.bounding_box() == before
