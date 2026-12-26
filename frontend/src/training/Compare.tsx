@@ -5,8 +5,31 @@ import { Output } from './Monitor'
 import { date, mode, states, version, type Run, type Sample } from './model'
 import { Viewport, fit, constrain, type View } from './Viewport'
 
-const topic = (s: Sample) => JSON.stringify([s.subject, s.question, s.seed])
-const label = (s: Sample) => [s.subject, s.question, '种子 ' + s.seed].join(' · ')
+// Older snapshots used 通用 for both the public subject and a named group.
+// Never infer a missing identity from prompt text or sample order.
+const ambiguous = (s: Sample) => s.subject_id == null && s.subject === '通用'
+type Choice = Sample & { legacyRun?: string }
+const topic = (s: Choice) =>
+  JSON.stringify([s.subject_id ?? s.subject, s.question, s.seed, s.legacyRun])
+function choices(samples: Sample[], run: Run): Choice[] {
+  const legacy = samples.filter(ambiguous)
+  if (!legacy.length) return samples
+  const counts = new Map<string, number>()
+  for (const s of legacy) counts.set(topic(s), (counts.get(topic(s)) ?? 0) + 1)
+  return samples.flatMap((s) => {
+    if (!ambiguous(s)) return [s]
+    if (counts.get(topic(s)) !== 1) return []
+    return [{ ...s, legacyRun: run.run_id }]
+  })
+}
+function label(s: Choice) {
+  if (s.legacyRun)
+    return ['旧版通用（主体未核实）', s.legacyRun.slice(0, 10), s.question, '种子 ' + s.seed].join(
+      ' · ',
+    )
+  const name = s.subject_id === '' ? '公共主体' : '皮肤「' + s.subject + '」'
+  return [name, s.question, '种子 ' + s.seed].join(' · ')
+}
 function options(runs: Run[]) {
   return runs.flatMap((run) =>
     [...run.checkpoints]
@@ -14,6 +37,7 @@ function options(runs: Run[]) {
       .map((cp) => ({
         run,
         cp,
+        samples: choices(cp.samples, run),
         id: JSON.stringify([run.run_id, cp.step]),
         name: version(run) + ' · ' + cp.step + ' 步' + (run.dry_run ? ' · 演练' : ' · 实训'),
       })),
@@ -23,16 +47,16 @@ type Option = ReturnType<typeof options>[number]
 function initial(all: Option[]) {
   const seen = new Map<string, Option>()
   for (const o of all)
-    for (const s of o.cp.samples) {
+    for (const s of o.samples) {
       const key = topic(s),
         a = seen.get(key)
       if (a && a !== o) return { ids: [o.id, a.id], key }
       seen.set(key, o)
     }
-  const first = all.find((o) => o.cp.samples.length) ?? all[0]
+  const first = all.find((o) => o.samples.length) ?? all[0]
   return {
     ids: [first?.id ?? '', all.find((o) => o !== first)?.id ?? ''],
-    key: first?.cp.samples[0] ? topic(first.cp.samples[0]) : '',
+    key: first?.samples[0] ? topic(first.samples[0]) : '',
   }
 }
 export function Compare({
@@ -47,6 +71,7 @@ export function Compare({
   refresh: () => void
 }) {
   const all = useMemo(() => options(runs), [runs])
+  const legacy = runs.some((r) => r.checkpoints.some((cp) => cp.samples.some(ambiguous)))
   const [selection, choose] = useState<ReturnType<typeof initial>>()
   const { ids, key } = selection ?? initial(all)
   const [sync, link] = useState(true),
@@ -54,14 +79,13 @@ export function Compare({
     [views, set] = useState([fit, fit])
   const [large, expand] = useState<number>()
   const [retry, increment] = useState(0)
+  const returnFocus = useRef<HTMLButtonElement | null>(null)
   const position = useRef<number | undefined>(undefined)
   const pair = ids.map((id) => all.find((o) => o.id === id))
-  const topics = new Map<string, Sample>()
-  for (const o of all) for (const s of o.cp.samples) topics.set(topic(s), s)
-  const common = pair[0]?.cp.samples.find((s) =>
-    pair[1]?.cp.samples.some((t) => topic(s) === topic(t)),
-  )
-  const [a, b] = pair.map((o) => o?.cp.samples.find((s) => topic(s) === key))
+  const topics = new Map<string, Choice>()
+  for (const o of all) for (const s of o.samples) topics.set(topic(s), s)
+  const common = pair[0]?.samples.find((s) => pair[1]?.samples.some((t) => topic(s) === topic(t)))
+  const [a, b] = pair.map((o) => o?.samples.find((s) => topic(s) === key))
   const differences =
     a && b
       ? [
@@ -74,6 +98,10 @@ export function Compare({
       : []
   useLayoutEffect(() => {
     const main = document.querySelector('main')
+    if (large == null && returnFocus.current) {
+      returnFocus.current.focus({ preventScroll: true })
+      returnFocus.current = null
+    }
     if (!main) return
     if (large != null) {
       position.current = main.scrollTop
@@ -106,6 +134,11 @@ export function Compare({
   }, [])
   return (
     <>
+      {legacy && (
+        <p className="warn">
+          旧版「通用」缺少主体标识，仅限同一版本比较。重名题目已隐藏，请核对历史输出。
+        </p>
+      )}
       <div className="row compare-tools">
         <select
           aria-label="主体、题目和固定种子"
@@ -210,11 +243,14 @@ export function Compare({
                 change={(v) => change(i, v)}
                 src={sample?.url}
                 expanded={large === i}
-                toggle={() => expand(large === i ? undefined : i)}
+                toggle={(button) => {
+                  if (large !== i) returnFocus.current = button
+                  expand(large === i ? undefined : i)
+                }}
                 empty={
                   !o
                     ? '请选择检查点'
-                    : o.cp.samples.length
+                    : o.samples.length
                       ? '此步没有该种子样张'
                       : '暂无样张，请核对运行记录'
                 }

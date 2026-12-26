@@ -24,7 +24,7 @@ export function Viewport({
   view: View
   change: (v: View) => void
   expanded: boolean
-  toggle: () => void
+  toggle: (button: HTMLButtonElement) => void
   empty: string
 }) {
   const [loaded, set] = useState<{ width: number; height: number } | 'error'>()
@@ -160,7 +160,7 @@ export function Viewport({
             {loaded.width} × {loaded.height}
           </small>
         )}
-        <button onClick={toggle}>
+        <button onClick={(e) => toggle(e.currentTarget)}>
           {expanded ? <Minimize2 /> : <Maximize2 />}
           {expanded ? '收起' : '展开'}
         </button>

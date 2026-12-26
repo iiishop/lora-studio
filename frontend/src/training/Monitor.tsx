@@ -107,6 +107,14 @@ export function Monitor({
   locked: boolean
 }) {
   const [asking, ask] = useState(false)
+  const restoreFocus = useRef(false)
+  const stopButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!asking && restoreFocus.current) {
+      stopButton.current?.focus()
+      restoreFocus.current = false
+    }
+  }, [asking])
   const actions = document.getElementById('training-actions')
   const c = point(r)
   return (
@@ -152,7 +160,13 @@ export function Monitor({
                 <div className="stop-box">
                   <Recovery run={r} />
                   <div className="row">
-                    <button autoFocus onClick={() => ask(false)}>
+                    <button
+                      autoFocus
+                      onClick={() => {
+                        restoreFocus.current = true
+                        ask(false)
+                      }}
+                    >
                       继续训练
                     </button>
                     <button
@@ -168,7 +182,12 @@ export function Monitor({
                   </div>
                 </div>
               ) : (
-                <button className="warn" disabled={locked} onClick={() => ask(true)}>
+                <button
+                  ref={stopButton}
+                  className="warn"
+                  disabled={locked}
+                  onClick={() => ask(true)}
+                >
                   <Square />
                   安全停止
                 </button>

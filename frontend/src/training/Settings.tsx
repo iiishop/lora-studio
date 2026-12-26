@@ -315,6 +315,17 @@ export function Settings({
                     </div>
                   )
                 })}
+              {report.checks.some((c) => c.level === 'warning') &&
+                !report.checks.some((c) => c.level === 'error') && (
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={t.ack}
+                      onChange={(e) => t.agree(e.target.checked)}
+                    />
+                    已了解风险，继续
+                  </label>
+                )}
               {!!skipped.length && (
                 <div className="check-row">
                   <b>演练未检查</b>
@@ -337,17 +348,6 @@ export function Settings({
                   ))}
                 </details>
               )}
-              {report.checks.some((c) => c.level === 'warning') &&
-                !report.checks.some((c) => c.level === 'error') && (
-                  <label className="row">
-                    <input
-                      type="checkbox"
-                      checked={t.ack}
-                      onChange={(e) => t.agree(e.target.checked)}
-                    />
-                    已了解风险，继续
-                  </label>
-                )}
             </>
           )}
         </div>

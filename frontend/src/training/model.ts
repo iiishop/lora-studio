@@ -13,6 +13,7 @@ export type Field = {
 export type Params = Record<string, string | number | boolean>
 export type Resume = { run_id: string; step: number }
 export type Sample = {
+  subject_id?: string
   subject: string
   question: string
   prompt: string

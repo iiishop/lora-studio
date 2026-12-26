@@ -170,6 +170,9 @@ it('drops a slow poll when the stop receipt arrives first', async () => {
     window.dispatchEvent(new Event('focus'))
   })
   fireEvent.click(screen.getByText('安全停止'))
+  fireEvent.click(screen.getByText('继续训练'))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '安全停止' }))
+  fireEvent.click(screen.getByText('安全停止'))
   fireEvent.click(screen.getByText('确认停止'))
   await screen.findByText(/已停止于/)
   await act(async () => release(Response.json({ runs: [run], version: 'one', params: run.params })))
@@ -293,4 +296,82 @@ it('resumes only a verified point in its original mode after another preflight',
       { version: 'one', token: 'test-token', acknowledge: true },
     ],
   ])
+})
+
+it('keeps public and named 通用 samples distinct across runs even when their order changes', () => {
+  const samples = ['', '通用', 'snow'].flatMap((subject_id) =>
+    ['纯词', '全身', '半身'].map((question) => ({
+      subject_id,
+      subject: subject_id || '通用',
+      question,
+      prompt: subject_id ? 'hero, ' + subject_id : 'hero',
+      seed: 23,
+      width: 256,
+      height: 256,
+      settings: 'x',
+      url: '/' + (subject_id || 'public') + question,
+    })),
+  )
+  const runs = ['a', 'b'].map((run_id) => ({
+    ...run,
+    run_id,
+    checkpoints: [
+      {
+        step: 10,
+        resumable: true,
+        weight: false,
+        reason: '',
+        samples: (run_id === 'a' ? samples : [...samples].reverse()).map((s) => ({
+          ...s,
+          url: '/' + run_id + s.url,
+        })),
+      },
+    ],
+  }))
+  render(<Compare runs={runs} resume={() => {}} locked={false} refresh={() => {}} />)
+  const menu = screen.getByLabelText('主体、题目和固定种子') as HTMLSelectElement
+  expect(menu.options).toHaveLength(9)
+  for (const [name, src] of [
+    ['公共主体', 'public'],
+    ['皮肤「通用」', '通用'],
+  ]) {
+    const option = Array.from(menu.options).find((o) => o.text === name + ' · 纯词 · 种子 23')!
+    fireEvent.change(menu, { target: { value: option.value } })
+    expect(screen.getByAltText('左侧 A').getAttribute('src')).toBe('/b/' + src + '纯词')
+    expect(screen.getByAltText('右侧 B').getAttribute('src')).toBe('/a/' + src + '纯词')
+  }
+  const expand = screen.getAllByText('展开')[1]
+  fireEvent.click(expand)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(document.activeElement).toBe(expand)
+})
+
+it('never silently picks the first of two ambiguous historical subjects', () => {
+  const sample = {
+    subject: '通用',
+    question: '纯词',
+    prompt: 'hero',
+    seed: 23,
+    width: 256,
+    height: 256,
+    settings: 'x',
+    url: '/green',
+  }
+  const cp = {
+    step: 10,
+    resumable: true,
+    weight: false,
+    reason: '',
+    samples: [sample, { ...sample, prompt: 'hero, 通用', url: '/blue' }],
+  }
+  render(
+    <Compare
+      runs={[{ ...run, checkpoints: [cp] }]}
+      resume={() => {}}
+      locked={false}
+      refresh={() => {}}
+    />,
+  )
+  expect(screen.getByText(/重名题目已隐藏/)).toBeTruthy()
+  expect(screen.queryByAltText('左侧 A')).toBeNull()
 })
