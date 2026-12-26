@@ -188,7 +188,6 @@ def inspect_outputs(pid, run, questions, final):
                     im.verify()
             except (OSError, ValueError, SyntaxError):
                 continue
-            subject, question, _ = q["label"].rsplit(" · ", 2)
             key = f"{step}-{i}"
             run["_samples"][key] = str(file)
             params = run["params"]
@@ -198,8 +197,9 @@ def inspect_outputs(pid, run, questions, final):
             )
             cp["samples"].append(
                 dict(
-                    subject=subject,
-                    question=question,
+                    subject_id=q["subject_id"],
+                    subject=q["subject"],
+                    question=q["question"],
                     prompt=q["prompt"],
                     seed=q["seed"],
                     width=width,

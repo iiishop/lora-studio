@@ -225,3 +225,87 @@ def test_real_weight_is_not_a_resume_state(tmp_path, monkeypatch, training_files
     (state_dir / "optimizer.bin").unlink()
     inspect_outputs("demo", run, [], True)
     assert not run["checkpoints"][0]["resumable"]
+
+
+def test_sample_subject_identity_after_restart(tmp_path):
+    from io import BytesIO
+
+    from test_web_crops import crop, put
+    from test_web_projects import scan
+
+    root = tmp_path / "source"
+    projects = tmp_path / "projects"
+    colors = {"": (0, 128, 0), "通用": (0, 0, 255), "snow": (255, 0, 0)}
+    for subject, color in colors.items():
+        folder = root / subject
+        folder.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (80, 40), color).save(folder / "same.png")
+
+    with serve(create_app(projects=projects, allow_dry_run=True)) as host:
+        api = host + "/api/projects"
+        project = ok(scan(api, ok(create(api, tmp_path / "demo")), root))["project"]
+        path = "/api/projects/" + project["id"]
+        for item in project["items"]:
+            src = f"/{project['id']}/sources/{item['source_id']}"
+            ok(put(api, src, state(api + src), [crop()]))
+        labels = host + path + "/labels"
+        data = state(labels)
+        for row in data["rows"]:
+            edit = dict(
+                crop_id=row["crop_id"],
+                crop_version=row["crop_version"],
+                texts={"中": "portrait"},
+            )
+            data = ok(post(labels, data, "save", edit=edit))
+        url = host + path + "/training"
+        snap = state(url)
+        params = dict(snap["params"], steps=2, every=1, side=256, seed=23)
+        body = dict(version=snap["version"], params=params, dry_run=True)
+        plan = ok(write(url, body, "/preflight"))
+        assert plan["sample_count"] == 18
+        launch = dict(version=plan["version"], token=plan["token"], acknowledge=True)
+        ok(write(url, launch, "/start"))
+        run = wait_for(url, lambda r: r["status"] == "completed")
+
+    app = create_app(projects=projects)
+    with serve(app) as host:
+        url = host + path + "/training"
+        saved = state(url)["runs"][0]
+        assert saved == run
+        assert [cp["step"] for cp in saved["checkpoints"]] == [1, 2]
+        for cp in saved["checkpoints"]:
+            samples = cp["samples"]
+            assert len(samples) == len({s["url"] for s in samples}) == 9
+            pixels = {}
+            for sample in samples:
+                if sample["question"] == "纯词":
+                    response = requests.get(host + sample["url"], timeout=5)
+                    response.raise_for_status()
+                    with Image.open(BytesIO(response.content)) as image:
+                        pixels[sample["prompt"]] = image.getpixel((128, 128))
+            assert pixels == {
+                "hero": colors[""],
+                "hero, 通用": colors["通用"],
+                "hero, snow": colors["snow"],
+            }
+            assert {
+                (s["subject_id"], s["subject"], s["question"], s["seed"])
+                for s in samples
+            } == {
+                (key, key or "通用", question, 23)
+                for key in colors
+                for question in ("纯词", "全身", "半身")
+            }
+
+        # An old journal with duplicate display names cannot be backfilled safely.
+        journal = app.state.training
+        legacy = journal.history(project["id"])[0]
+        for cp in legacy["checkpoints"]:
+            for sample in cp["samples"]:
+                del sample["subject_id"]
+        journal.save(project["id"], legacy)
+        assert all(
+            "subject_id" not in s
+            for cp in state(url)["runs"][0]["checkpoints"]
+            for s in cp["samples"]
+        )
