@@ -1,0 +1,41 @@
+body {
+  margin: 0;
+  background: #171b22;
+  color: #e9eef6;
+  font: 15px/1.6 "Microsoft YaHei UI", system-ui, sans-serif;
+}
+
+main { max-width: 860px; margin: 8vh auto; padding: 0 5%; }
+h1 { margin: 0; font-size: 28px; }
+h2 { margin: 0 0 12px; font-size: 18px; }
+p, code { color: #aeb9cb; }
+
+.registries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+  margin-top: 28px;
+}
+
+section { padding: 20px; background: #21262e; border-radius: 10px; }
+ul { margin: 0; padding: 0; list-style: none; }
+li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid #39424f;
+  overflow-wrap: anywhere;
+}
+
+button {
+  font: inherit;
+  background: #9cc9ff;
+  color: #101318;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 22px;
+  cursor: pointer;
+}
+button:hover { background: #bad9ff; }
