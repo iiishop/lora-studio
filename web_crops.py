@@ -202,7 +202,7 @@ def frame(group, sid, version, size, token, cfg):
     )
 
 
-def sample(rows, cfg, crop_id, crop_version, target: Target):
+def sample(rows, cfg, crop_id, crop_version, target: Target, *, output_res=None):
     """The sole Web sample resolver. Never substitute an original or thumbnail."""
     if target not in ("vision", "blip", "train"):
         raise HTTPException(422, "invalid_target")
@@ -216,6 +216,8 @@ def sample(rows, cfg, crop_id, crop_version, target: Target):
         if crop.crop_version != crop_version:
             raise HTTPException(409, "stale_crop")
         dims = crop.vision if target == "vision" else crop.train
+        if output_res is not None and output_res != crop.res:
+            dims = tuple(max(16, round(n * output_res / crop.res / 16) * 16) for n in dims)
         return image.crop(pixels(crop.effective_box, image.size)).resize(
             dims, Image.Resampling.LANCZOS
         )

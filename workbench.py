@@ -79,6 +79,8 @@ class ModelRegistry(Registry[ModelProfile]):
 
 
 class MossAdapter:
+    import web_moss as training
+
     kinds: ClassVar = {"character": "角色", "style": "画风", "clothing": "服装", "object": "物件"}
 
     def defaults(self) -> dict:
