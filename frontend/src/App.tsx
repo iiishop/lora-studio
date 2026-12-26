@@ -1,9 +1,8 @@
+import { Workbench } from './Workbench'
+import type { Profile as Entry } from './projects'
 import { useEffect, useState } from 'react'
 
-type Entry = { id: string; name: string }
-type State =
-  | { phase: 'loading' | 'error' }
-  | { phase: 'ready'; models: Entry[]; tasks: Entry[] }
+type State = { phase: 'loading' | 'error' } | { phase: 'ready'; models: Entry[]; tasks: Entry[] }
 
 async function read(path: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(path, { signal, cache: 'no-store' })
@@ -16,13 +15,18 @@ function entries(data: unknown): Entry[] {
     throw new Error('Invalid registry')
   }
   const seen = new Set<string>()
-  return data.items.map(item => {
-    if (typeof item?.id !== 'string' || !item.id.trim() || seen.has(item.id) ||
-        typeof item.name !== 'string' || !item.name.trim()) {
+  return data.items.map((item) => {
+    if (
+      typeof item?.id !== 'string' ||
+      !item.id.trim() ||
+      seen.has(item.id) ||
+      typeof item.name !== 'string' ||
+      !item.name.trim()
+    ) {
       throw new Error('Invalid registry entry')
     }
     seen.add(item.id)
-    return { id: item.id, name: item.name }
+    return item
   })
 }
 
@@ -38,21 +42,6 @@ async function load(signal: AbortSignal): Promise<State> {
   return { phase: 'ready', models: entries(models), tasks: entries(tasks) }
 }
 
-function Registry({ title, items }: { title: string; items: Entry[] }) {
-  return (
-    <section>
-      <h2>{title}</h2>
-      {items.length === 0 ? <p>暂无注册项</p> : (
-        <ul>
-          {items.map(({ id, name }) => (
-            <li key={id}>{name} <code>{id}</code></li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
 export default function App() {
   const [state, setState] = useState<State>({ phase: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -65,9 +54,11 @@ export default function App() {
       setState({ phase: 'error' })
     }
     const timeout = window.setTimeout(fail, 10_000)
-    load(controller.signal).then(result => {
-      if (!controller.signal.aborted) setState(result)
-    }, fail).finally(() => window.clearTimeout(timeout))
+    load(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setState(result)
+      }, fail)
+      .finally(() => window.clearTimeout(timeout))
     return () => {
       controller.abort()
       window.clearTimeout(timeout)
@@ -76,25 +67,27 @@ export default function App() {
 
   function retry() {
     setState({ phase: 'loading' })
-    setAttempt(count => count + 1)
+    setAttempt((count) => count + 1)
   }
 
+  if (state.phase === 'ready' && (!state.tasks.length || !state.models.length))
+    return (
+      <main>
+        <p>暂无可用类型或模型</p>
+        <button onClick={retry}>重试</button>
+      </main>
+    )
+  if (state.phase === 'ready') return <Workbench models={state.models} tasks={state.tasks} />
   return (
-    <main>
+    <main className="welcome">
       <h1>LoRA Studio</h1>
-      <div role="status">
-        {state.phase === 'loading' && <p>正在检查本地服务并读取注册表…</p>}
-        {state.phase === 'error' && (
-          <p>无法读取注册表，请检查本地服务后重试。</p>
-        )}
-        {state.phase === 'ready' && <p>本地服务已连接</p>}
-      </div>
-      {state.phase === 'error' && <button onClick={retry}>重试</button>}
-      {state.phase === 'ready' && (
-        <div className="registries">
-          <Registry title="基模型" items={state.models} />
-          <Registry title="训练类型" items={state.tasks} />
-        </div>
+      {state.phase === 'loading' ? (
+        <p role="status">正在检查本地服务并读取注册表…</p>
+      ) : (
+        <>
+          <p role="alert">无法读取注册表，请检查本地服务后重试。</p>
+          <button onClick={retry}>重试</button>
+        </>
       )}
     </main>
   )
