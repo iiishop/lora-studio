@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import {
   ArrowUpRight,
   Columns2,
@@ -14,6 +14,7 @@ import { image } from '../labels/model'
 
 type Target = {
   source_id: string
+  source_version: string
   item_id: string
   crop_id: string | null
   crop_version: string | null
@@ -146,10 +147,25 @@ function Compare({
   exclude: (ids: string[]) => void
 }) {
   const [ids, check] = useState<string[]>([])
+  const [failed, fail] = useState(false)
+  const frames = new Map<string, number>()
+  const sources = new Map<string, Item[]>()
+  for (const item of p.items) {
+    const rows = sources.get(item.source_id) ?? []
+    rows.push(item)
+    frames.set(item.id, rows.length)
+    sources.set(item.source_id, rows)
+  }
+  const entries = pairs.map(({ target, row }) =>
+    target.crop_id ? [row] : (sources.get(target.source_id) ?? []).filter((x) => !x.excluded),
+  )
+  const all = entries.flat()
+  const numbers = new Map(all.map((x, i) => [x.id, i + 1]))
+  const kept = all.length - ids.length
   return (
-    <Dialog title="并排对比" busy={busy} close={close}>
+    <Dialog title="并排对比" busy={busy} close={close} focusTitle>
       <div className="body">
-        <p>勾选要排除的项目素材，至少保留一项。磁盘原图和未选裁切不变，可在素材分组中恢复。</p>
+        <p>按条目勾选，至少保留一项。在素材分组中可恢复参与。</p>
         <div className="duplicate-grid">
           {pairs.map(({ target: t, row: x }, i) => {
             const src =
@@ -158,40 +174,81 @@ function Compare({
                 : endpoint(p.id) +
                   '/sources/' +
                   encodeURIComponent(t.source_id) +
-                  '/thumbnail?v=' +
-                  encodeURIComponent(p.version)
+                  '/thumbnail?source_version=' +
+                  encodeURIComponent(t.source_version)
             return (
-              <label key={x.id}>
-                <img src={src} alt={'预览 ' + (i + 1)} loading="lazy" />
+              <section key={x.id}>
+                <img src={src} alt={'预览 ' + (i + 1)} onError={() => fail(true)} />
                 <b>{x.filename}</b>
                 <small>
-                  {x.source_group || x.group || '主素材集'} · {t.crop_id ? '选区' : '原图'}{' '}
-                  {x.region && ' · 排除范围 ' + x.region.join(', ')}
+                  {x.source_group || x.group || '主素材集'} · {t.crop_id ? '裁切' : '原图'}
                 </small>
-                <span>
-                  <input
-                    type="checkbox"
-                    aria-label={'排除第 ' + (i + 1) + ' 项'}
-                    checked={ids.includes(x.id)}
-                    disabled={busy}
-                    onChange={(e) =>
-                      check(e.target.checked ? [...ids, x.id] : ids.filter((id) => id !== x.id))
-                    }
-                  />{' '}
-                  排除第 {i + 1} 项
-                </span>
-              </label>
+                {entries[i].map((item) => {
+                  const frame = frames.get(item.id)
+                  const number = numbers.get(item.id)
+                  return (
+                    <label key={item.id}>
+                      {!t.crop_id && item.crop_id && (
+                        <img
+                          alt={'框 ' + frame + ' 缩略图'}
+                          src={
+                            endpoint(p.id) +
+                            '/items/' +
+                            encodeURIComponent(item.id) +
+                            '/thumbnail?source_version=' +
+                            encodeURIComponent(t.source_version)
+                          }
+                          onError={() => fail(true)}
+                        />
+                      )}
+                      <div>
+                        <b>
+                          {item.crop_id ? '框 ' + frame : '整图'}
+                          {item.has_results ? ' · 已有标注' : ''}
+                        </b>
+                        {item.region && <small>{item.region.join(', ')}</small>}
+                        <span>
+                          <input
+                            type="checkbox"
+                            aria-label={'排除第 ' + number + ' 项'}
+                            checked={ids.includes(item.id)}
+                            disabled={busy || failed}
+                            onChange={(e) =>
+                              check(
+                                e.target.checked
+                                  ? [...ids, item.id]
+                                  : ids.filter((id) => id !== item.id),
+                              )
+                            }
+                          />
+                          排除第 {number} 项
+                        </span>
+                      </div>
+                    </label>
+                  )
+                })}
+              </section>
             )
           })}
         </div>
       </div>
-      <footer>
-        <button data-first disabled={busy} onClick={close}>
+      <footer className="compare-impact">
+        <div aria-live="polite">
+          {failed ? (
+            <p role="alert">预览已失效或无法读取，请取消后刷新体检。</p>
+          ) : (
+            <b>
+              将排除 {ids.length} 项，保留 {kept} 项{!kept ? ' · 至少保留一项' : ''}
+            </b>
+          )}
+          <small>不删除磁盘原图，旧版 Tk 仍可能使用</small>
+        </div>
+        <button disabled={busy} onClick={close}>
           取消
         </button>
         <button
           className="primary"
-          disabled={busy || !ids.length || ids.length >= pairs.length}
+          disabled={busy || failed || !ids.length || !kept}
           onClick={() => exclude(ids)}
         >
           从项目排除 {ids.length} 项
@@ -204,7 +261,7 @@ type Props = {
   p: Project
   busy: boolean
   accept: (p: Project) => void
-  exclude: (ids: string[]) => void
+  exclude: (ids: string[], comparison: Target[]) => Promise<void>
   locate: (stage: number, item?: Item, key?: string, cropVersion?: string) => void
 }
 export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
@@ -213,6 +270,7 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
   const [error, fail] = useState(false)
   const [pairs, compare] = useState<Pair[]>()
   const [filter, select] = useState('all')
+  const first = useRef<HTMLDivElement>(null)
   const path = endpoint(p.id)
   useEffect(() => {
     const controller = new AbortController()
@@ -231,7 +289,10 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
         const latest = await request<Project>(path)
         if (latest.version !== data.version) throw Error()
         if (!controller.signal.aborted) accept(latest)
-      } else set(data)
+      } else {
+        data.issues.sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error'))
+        set(data)
+      }
     }
     read().catch(() => {
       if (!controller.signal.aborted) fail(true)
@@ -251,6 +312,11 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
           <span>
             {scan.summary.sources} 张源图 · {scan.summary.crops} 个裁切
           </span>
+        )}
+        {!!visible?.length && (
+          <button disabled={busy} onClick={() => first.current?.querySelector('button')?.click()}>
+            修复首项
+          </button>
         )}
         <button
           disabled={busy}
@@ -308,7 +374,7 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
               const review = ['missing', 'invalid_label', 'stale_crop'].includes(code)
               const duplicate = code === 'duplicate' || code === 'near_duplicate'
               return (
-                <div className="finding" key={i}>
+                <div className="finding" key={i} ref={i === 0 ? first : undefined}>
                   <div className="row">
                     <strong data-level={issue.level}>
                       {issue.level === 'error' ? '错误' : '警告'}
@@ -321,7 +387,17 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
                   </div>
                   <div className="row">
                     {duplicate && (
-                      <button disabled={busy || rows.length < 2} onClick={() => compare(rows)}>
+                      <button
+                        disabled={
+                          busy ||
+                          rows.length < 2 ||
+                          rows.length !== targets.length ||
+                          rows.some(
+                            ({ target: t }) => !t.source_version || (t.crop_id && !t.crop_version),
+                          )
+                        }
+                        onClick={() => compare(rows)}
+                      >
                         <Columns2 />
                         并排对比 · {rows.length} 项
                       </button>
@@ -374,7 +450,12 @@ export function Diagnostics({ p, busy, accept, exclude, locate }: Props) {
               exclude={(ids) => {
                 compare(undefined)
                 select('all')
-                exclude(ids)
+                // Source bytes can change independently of project.json, even on a 409.
+                set(undefined)
+                void exclude(
+                  ids,
+                  pairs.map(({ target }) => target),
+                ).finally(() => retry((x) => x + 1))
               }}
             />
           )}

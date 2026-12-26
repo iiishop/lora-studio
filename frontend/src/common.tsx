@@ -18,12 +18,14 @@ export function Dialog({
   children,
   busy = false,
   drawer = false,
+  focusTitle = false,
 }: {
   title: string
   close: () => void
   children: ReactNode
   busy?: boolean
   drawer?: boolean
+  focusTitle?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
@@ -43,7 +45,9 @@ export function Dialog({
       }}
     >
       <header>
-        <h2>{title}</h2>
+        <h2 tabIndex={focusTitle ? -1 : undefined} data-first={focusTitle || undefined}>
+          {title}
+        </h2>
         <button className="quiet" aria-label="关闭" disabled={busy} onClick={close}>
           <X />
         </button>

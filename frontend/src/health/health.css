@@ -264,3 +264,85 @@ dialog:has(.duplicate-grid) {
   flex-wrap: wrap;
   font-size: 0.8125rem;
 }
+.duplicate-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+}
+.duplicate-grid section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.duplicate-grid section > b,
+.duplicate-grid small,
+.compare-impact small {
+  display: block;
+  margin: 4px 0;
+}
+.duplicate-grid label {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  background: var(--surface);
+}
+.duplicate-grid label img {
+  width: 30%;
+  height: 4rem;
+}
+.duplicate-grid label div {
+  min-width: 0;
+}
+.duplicate-grid label span {
+  margin-top: 6px;
+}
+.compare-impact div {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-height: 32rem), (max-width: 36rem) {
+  dialog[open]:has(.duplicate-grid) {
+    display: block;
+    overflow: auto;
+  }
+  dialog:has(.duplicate-grid) :is(.body, footer, header) {
+    padding: 10px 14px;
+  }
+}
+.top .hardware.error {
+  border-color: #704245;
+  color: #ffa49b;
+}
+.model-heading .advice {
+  flex: 1 1 20rem;
+  min-width: 0;
+  gap: 4px 12px;
+}
+.model-heading .advice small {
+  width: 100%;
+  font-size: inherit;
+}
+.hardware-detail .advice .row {
+  gap: 6px;
+}
+.hardware-detail .advice strong {
+  flex-wrap: wrap;
+}
+.hardware-detail .advice p {
+  margin: 5px 0;
+}
+.hardware-detail .advice button.quiet {
+  margin-left: auto;
+}
+@media (max-height: 32rem), (max-width: 36rem) {
+  .compare-impact {
+    position: sticky;
+    bottom: 0;
+    background: var(--work);
+  }
+  .duplicate-grid label {
+    scroll-margin-bottom: 7rem;
+  }
+}
+@media (max-height: 17rem), (max-width: 27rem) {
+  .compare-impact {
+    position: static;
+  }
+}

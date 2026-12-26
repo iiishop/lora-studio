@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { Cpu, RefreshCw, Gauge } from 'lucide-react'
 import { Dialog } from '../common'
 import type { Profile, Project } from '../projects'
@@ -32,6 +32,7 @@ function useProbe<T>(url: string, body?: string, report?: TrainingState['report'
   const [result, set] = useState<{ url: string; body?: string; revision: number; data: T | null }>()
   useEffect(() => {
     set(undefined)
+    if (!url) return
     const controller = new AbortController()
     const timer = setTimeout(
       async () => {
@@ -66,6 +67,32 @@ function useProbe<T>(url: string, body?: string, report?: TrainingState['report'
   }
 }
 
+export function useHardware(p: Project | undefined, model: Profile | undefined, t: TrainingState) {
+  const profile = useProbe<Hardware>(
+    '/api/hardware/profile' + (p ? '?project_id=' + encodeURIComponent(p.id) : ''),
+    undefined,
+    t.report,
+  )
+  const { params, errors } = parse(model?.fields ?? [], t.values)
+  const ready =
+    p &&
+    model &&
+    t.snapshot?.version === p.version &&
+    t.snapshot.model_id === model.id &&
+    !Object.keys(errors).length
+  const probe = useProbe<Advice>(
+    ready ? '/api/hardware/assess' : '',
+    ready ? JSON.stringify({ model_id: model.id, params, project_id: p.id }) : undefined,
+    t.report,
+  )
+  function refresh() {
+    profile.refresh()
+    probe.refresh()
+  }
+  return { profile, advice: { data: ready ? probe.data : undefined, refresh } }
+}
+export const HardwareContext = createContext<ReturnType<typeof useHardware> | null>(null)
+
 export function Advisor({
   model,
   p,
@@ -94,11 +121,19 @@ function Assessment({
   compact: boolean
   params: Params
 }) {
-  const { data: a, refresh } = useProbe<Advice>(
-    '/api/hardware/assess',
+  const hardware = useContext(HardwareContext)
+  const local = useProbe<Advice>(
+    t ? '' : '/api/hardware/assess',
     JSON.stringify({ model_id: model.id, params, project_id: p?.id }),
     t?.report,
   )
+  const { data: a, refresh } = t && hardware ? hardware.advice : local
+  const profile = hardware?.profile.data
+  const origin = profile?.mock
+    ? '模拟硬件 · 仅供测试'
+    : profile?.mock === false
+      ? '本机'
+      : '硬件来源待确认'
   const [applied, mark] = useState(false)
   if (!a?.reasons || !a.patch || !levels[a.level])
     return (
@@ -116,9 +151,10 @@ function Assessment({
     return (
       <div className="advice" data-level={a.level} title={a.reasons.join(' · ')}>
         <strong aria-live="polite">
-          <Gauge /> 本机 · {levels[a.level]}
+          <Gauge /> {origin} · {levels[a.level]}
         </strong>
-        <span>预计显存 {size(a.required_mib)}</span>
+        <span>按默认配置估算 · {size(a.required_mib)} · 项目盘待检查</span>
+        <small>{a.reasons.slice(1).join(' · ') || a.reasons[0]}</small>
       </div>
     )
   const diff =
@@ -129,13 +165,18 @@ function Assessment({
     <div className="advice" data-level={a.level}>
       <div className="row">
         <strong aria-live="polite">
-          <Gauge /> 本机 · {levels[a.level]}
+          <Gauge /> {origin} · {levels[a.level]}
         </strong>
-        <span>预计显存 {size(a.required_mib)}</span>
+        <span title={a.required_mib + ' MiB'}>预计显存 {size(a.required_mib)}</span>
         <button className="quiet" aria-label="重新评估" onClick={refresh}>
           <RefreshCw />
         </button>
       </div>
+      {profile?.gpu && (
+        <p>
+          显存可用 {size(profile.gpu.free_mib)} / {size(profile.gpu.total_mib)}
+        </p>
+      )}
       {a.reasons.map((r, i) => (
         <p key={i}>{r}</p>
       ))}
@@ -181,18 +222,18 @@ export function HardwareButton({
   t: TrainingState
 }) {
   const [open, show] = useState(false)
-  const { data, refresh } = useProbe<Hardware>(
-    '/api/hardware/profile' + (p ? '?project_id=' + encodeURIComponent(p.id) : ''),
-    undefined,
-    t.report,
-  )
+  const {
+    profile: { data },
+    advice: { data: a, refresh },
+  } = useContext(HardwareContext)!
   const h = data && Array.isArray(data.missing) ? data : null
   const gpu = h?.gpu
-  const pressure = gpu && gpu.used_mib >= Math.min(5120, gpu.total_mib * 0.5)
+  const level = a?.level
+  const pressure = level === 'warning'
   return (
     <>
       <button
-        className={'hardware ' + (pressure ? 'warn' : '')}
+        className={'hardware ' + (pressure ? 'warn' : (level ?? ''))}
         title="查看本机硬件与显存"
         aria-haspopup="dialog"
         onClick={() => {
@@ -202,10 +243,15 @@ export function HardwareButton({
       >
         <Cpu />
         {h?.mock ? '模拟 · ' : ''}
-        {gpu ? '显存余 ' + size(gpu.free_mib) : h ? '未检测到独显' : '本机硬件'}
+        {gpu
+          ? '显存 ' + (gpu.free_mib / 1024).toFixed(1) + ' / ' + size(gpu.total_mib)
+          : h
+            ? '未检测到独显'
+            : '本机硬件'}
+        {h && level && ' · ' + levels[level]}
       </button>
       {open && (
-        <Dialog title="本机硬件与显存" close={() => show(false)} drawer>
+        <Dialog title="本机硬件与显存" close={() => show(false)} drawer focusTitle>
           <div className="body hardware-detail">
             {!h ? (
               data === undefined ? (
@@ -218,6 +264,12 @@ export function HardwareButton({
                 <small className={h.mock ? 'warn' : 'ok'}>
                   {h.mock ? '模拟硬件 · 仅供测试' : '本机检测'}
                 </small>
+                {p && model && t.snapshot?.version === p.version && (
+                  <>
+                    <h3>{model.name} · 当前参数</h3>
+                    <Advisor {...{ model, p, t }} />
+                  </>
+                )}
                 <h2>{gpu?.name ?? '未检测到可用的 NVIDIA 显卡'}</h2>
                 {gpu && (
                   <>
@@ -235,12 +287,11 @@ export function HardwareButton({
                         }}
                       />
                     </div>
+                    <h3>占用与环境</h3>
                     <small>
                       驱动 {gpu.driver ?? '未知'} · CUDA {gpu.cuda ?? '未知'}
                     </small>
-                    {pressure && (
-                      <p className="warn">显存占用较高，建议先释放推理任务占用的显存。</p>
-                    )}
+
                     {gpu.processes.map((x, i) => (
                       <div className="device-row" key={i}>
                         {x.name}
@@ -264,17 +315,11 @@ export function HardwareButton({
                 <p className={h.missing.length ? 'warn' : 'ok'}>
                   {h.missing.length ? '缺少依赖 · ' + h.missing.join('、') : '训练依赖已就绪'}
                 </p>
-                {p && model && t.snapshot?.version === p.version && (
-                  <>
-                    <h3>{model.name} · 当前参数</h3>
-                    <Advisor {...{ model, p, t }} />
-                  </>
-                )}
               </>
             )}
           </div>
           <footer>
-            <button data-first onClick={refresh}>
+            <button onClick={refresh}>
               <RefreshCw />
               重新检测
             </button>

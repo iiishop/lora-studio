@@ -1,5 +1,5 @@
 import { Diagnostics } from './health/Diagnostics'
-import { HardwareButton } from './health/Hardware'
+import { HardwareButton, HardwareContext, useHardware } from './health/Hardware'
 import { Training, ExitTraining } from './training/Training'
 import { useTraining } from './training/useTraining'
 import { mode } from './training/model'
@@ -148,6 +148,7 @@ export function Workbench(registry: Registry) {
   const labeling = !!p && (stage === 3 || stage === 4)
   const framing = stage === 2 && p && p.items.length > 0
   const training = useTraining(p, stage === 5, project)
+  const hardware = useHardware(p, model, training)
   const [leaveTraining, askExit] = useState(false)
   const [discardTraining, askSwitch] = useState(false)
   const trainPending = training.changed || training.running || !!training.busy
@@ -621,12 +622,16 @@ export function Workbench(registry: Registry) {
             if (item) view.cameras?.delete(item.source_id)
             go(n)
           }}
-          exclude={(ids) =>
-            void run('read', async () => {
+          exclude={(ids, comparison) =>
+            run('read', async () => {
               try {
                 const next = await request<Project>(
                   endpoint(p.id),
-                  { version: p.version, items: ids.map((id) => ({ id, excluded: true })) },
+                  {
+                    version: p.version,
+                    comparison,
+                    items: ids.map((id) => ({ id, excluded: true })),
+                  },
                   'PATCH',
                 )
                 project(next)
@@ -637,7 +642,9 @@ export function Workbench(registry: Registry) {
                 tell(
                   e instanceof Problem && e.message === 'stale_version'
                     ? '项目已更新，请重新核对并勾选'
-                    : '排除结果未确认，请核对最新素材后重选',
+                    : e instanceof Problem && ['stale_source', 'stale_crop'].includes(e.message)
+                      ? '对比素材已变化，未排除任何项，请重新核对并勾选'
+                      : '排除结果未确认，请核对最新素材后重选',
                   'exclude',
                   true,
                 )
@@ -714,7 +721,7 @@ export function Workbench(registry: Registry) {
       )}
     </>
   )
-  return (
+  const workspace = (
     <div
       ref={shell}
       className={
@@ -1058,4 +1065,5 @@ export function Workbench(registry: Registry) {
       )}
     </div>
   )
+  return <HardwareContext.Provider value={hardware}>{workspace}</HardwareContext.Provider>
 }
