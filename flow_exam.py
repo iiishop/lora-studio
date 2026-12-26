@@ -45,8 +45,12 @@ def questions(items, c):
         control = _line(controls[skin]) if skin in controls else ''
         for seed in seeds:
             def add(title, *tails):
-                result.append(dict(label=f'{skin or "通用"} · {title} · {seed}', seed=seed,
-                                   prompt=", ".join((prefix, *tails))))
+                subject = skin or "通用"
+                result.append(dict(
+                    subject_id=skin, subject=subject, question=title,
+                    label=f'{subject} · {title} · {seed}', seed=seed,
+                    prompt=", ".join((prefix, *tails)),
+                ))
             add("纯词")
             for title, text in [("全身", full), ("半身", half)]:
                 add(title, text)

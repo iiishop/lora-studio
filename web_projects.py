@@ -439,7 +439,7 @@ def scan(data, root):
     return {"added": added, "duplicates": duplicates, "warnings": sorted(warnings)}
 
 
-def project_routes(root, models, tasks):
+def project_routes(root, models, tasks, training):
     router = APIRouter(prefix="/api/projects")
     catalog = Catalog(root)
 
@@ -660,5 +660,7 @@ def project_routes(root, models, tasks):
         )
         return crops.response(image)
 
+    from web_training import training_routes
+    router.include_router(training_routes(catalog, read, view, index_rows, profiles, training))
     router.include_router(label_routes(catalog, read, view, index_rows, profiles, commit))
     return router

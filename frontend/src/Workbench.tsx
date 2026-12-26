@@ -1,8 +1,11 @@
+import { Training, ExitTraining } from './training/Training'
+import { useTraining } from './training/useTraining'
+import { mode } from './training/model'
 import { Labels } from './labels/Labels'
 import { Framing, type Gate } from './framing/Framing'
 import { durationMs } from './Motion'
 import { Toast, useNotices } from './Toast'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   PanelsTopLeft,
@@ -128,6 +131,7 @@ export function Workbench(registry: Registry) {
   const closing = useRef(false)
   const lock = useRef(false),
     last = useRef(0),
+    interacted = useRef(false),
     views = useRef(new Map<string, View>()),
     shell = useRef<HTMLDivElement>(null)
   const changes = Object.values(d),
@@ -140,8 +144,12 @@ export function Workbench(registry: Registry) {
   const waiting = p?.items.filter((x) => !x.excluded && !x.crop_id).length ?? 0
   const labeling = !!p && (stage === 3 || stage === 4)
   const framing = stage === 2 && p && p.items.length > 0
+  const training = useTraining(p, stage === 5, project)
+  const [leaveTraining, askExit] = useState(false)
+  const [discardTraining, askSwitch] = useState(false)
+  const trainPending = training.changed || training.running || !!training.busy
   const word = variant(task)
-  const locked = busy || !!conflict || denied
+  const locked = !!training.busy || busy || !!conflict || denied
   const message = denied
     ? messages.invalid_origin
     : error
@@ -174,16 +182,66 @@ export function Workbench(registry: Registry) {
     return () => controller.abort()
   }, [refresh])
   useEffect(() => {
+    let cancelled = false
+    try {
+      const id = sessionStorage.getItem('training-project')
+      if (id)
+        void request<Project>(endpoint(id))
+          .then((target) => {
+            if (
+              cancelled ||
+              interacted.current ||
+              lock.current ||
+              shell.current?.querySelector('dialog[open]')
+            )
+              return
+            views.current.set(target.id, {})
+            project(target)
+            step(5)
+          })
+          .catch(() => {
+            if (!cancelled) sessionStorage.removeItem('training-project')
+          })
+    } catch {
+      /* storage unavailable */
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  useEffect(() => {
+    if (!p) return
+    try {
+      if (stage === 5 || training.running) sessionStorage.setItem('training-project', p.id)
+      else sessionStorage.removeItem('training-project')
+    } catch {
+      /* storage unavailable */
+    }
+  }, [stage, p?.id, training.running])
+  const unsaved = dirty || creating || training.changed || cropStatus.includes('未保存')
+  useEffect(() => {
+    const title = () => {
+      void window.pywebview?.api?.set_title?.(p?.name ?? '', unsaved).catch(() => {})
+    }
+    title()
+    window.addEventListener('pywebviewready', title)
+    return () => window.removeEventListener('pywebviewready', title)
+  }, [p?.name, unsaved])
+  useEffect(() => {
     function leave(e: BeforeUnloadEvent) {
-      if (closing.current || (!dirty && !creating && !busy && !gate.current?.pending())) return
+      if (
+        closing.current ||
+        (!trainPending && !dirty && !creating && !busy && !gate.current?.pending())
+      )
+        return
       if (framing) gate.current?.flush()
       e.preventDefault()
       e.returnValue = true
     }
-    if (dirty || creating || busy || framing || labeling)
+    if (trainPending || dirty || creating || busy || framing || labeling)
       window.addEventListener('beforeunload', leave)
     return () => window.removeEventListener('beforeunload', leave)
-  }, [dirty, creating, busy, framing, labeling])
+  }, [dirty, creating, busy, framing, labeling, trainPending])
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       if (e.key === 'Escape') expand(false)
@@ -200,6 +258,15 @@ export function Workbench(registry: Registry) {
   })
 
   function exit() {
+    if (trainPending) {
+      askExit(true)
+      return
+    }
+    finishExit()
+  }
+  function finishExit() {
+    askExit(false)
+    promptExit(false)
     if (closing.current) return
     closing.current = true
     window.pywebview?.api?.confirm_close?.().catch(() => {
@@ -207,9 +274,10 @@ export function Workbench(registry: Registry) {
       tell('未能关闭窗口，请重试')
     })
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     function requestClose() {
-      if (busy) {
+      if (leaveTraining) return
+      if (busy || training.busy) {
         tell('操作进行中，请完成后再关闭')
         return
       }
@@ -221,7 +289,8 @@ export function Workbench(registry: Registry) {
         guard({ kind: 'exit' })
         return
       }
-      if (gate.current) gate.current.leave(exit)
+      if (gate.current?.closeActive) gate.current.closeActive(exit)
+      else if (gate.current) gate.current.leave(exit)
       else exit()
     }
     window.addEventListener('studio-close-request', requestClose)
@@ -237,7 +306,9 @@ export function Workbench(registry: Registry) {
     return () => window.removeEventListener('pywebviewready', enable)
   }, [])
   function go(n: number) {
-    if (n >= 2 && n <= 4 && dirty) {
+    interacted.current = true
+    if (training.busy) return
+    if (n >= 2 && n <= 5 && dirty) {
       guard({ kind: 'frame', value: String(n) })
       return
     }
@@ -252,7 +323,7 @@ export function Workbench(registry: Registry) {
     navigate(n)
   }
   function navigate(n: number) {
-    if (n === 2) {
+    if (n === 2 || n === 5) {
       clear()
       alert('')
     }
@@ -325,6 +396,7 @@ export function Workbench(registry: Registry) {
     })
   }
   function start(a: Action) {
+    interacted.current = true
     if (locked || lock.current) return
     if (a.kind === 'exit') {
       close()
@@ -334,6 +406,14 @@ export function Workbench(registry: Registry) {
     if (a.kind === 'frame') {
       close()
       navigate(Number(a.value))
+      return
+    }
+    if (a.kind === 'switch' && training.running) {
+      tell('请先停止训练或等待任务完成')
+      return
+    }
+    if (a.kind === 'switch' && training.changed) {
+      askSwitch(true)
       return
     }
     if (gate.current && a.kind === 'switch') {
@@ -512,6 +592,8 @@ export function Workbench(registry: Registry) {
             </div>
           </section>
         )
+      ) : stage === 5 && p ? (
+        <Training {...{ p, models, go }} t={training} />
       ) : labeling && p ? (
         <Labels
           p={p}
@@ -571,7 +653,7 @@ export function Workbench(registry: Registry) {
           <Clock3 size={36} />
           <h1>{stages[stage][0]}</h1>
           <p>{stages[stage][2]}</p>
-          <b>{stage <= 2 ? '先打开或新建项目' : '此版本尚未开放'}</b>
+          <b>先打开或新建项目</b>
           <button onClick={() => go(stage <= 2 ? 0 : last.current)}>
             返回{stages[stage <= 2 ? 0 : last.current][0]}
           </button>
@@ -611,10 +693,21 @@ export function Workbench(registry: Registry) {
             {task?.name}　/　{model?.name}
           </span>
         )}
-        <small className={dirty || conflict || cropStatus ? 'warn' : 'ok'}>
+        {training.running && training.run && (
+          <button
+            className="quiet"
+            onClick={() => {
+              go(5)
+              training.select(1)
+            }}
+          >
+            {mode(training.run.dry_run)} · {training.run.step} 步
+          </button>
+        )}
+        <small className={unsaved || conflict || cropStatus ? 'warn' : 'ok'}>
           {cropStatus ||
             progress ||
-            (conflict ? '待核对' : dirty ? '未保存' : p ? '已保存' : '本地服务已连接')}
+            (conflict ? '待核对' : unsaved ? '未保存' : p ? '已保存' : '本地服务已连接')}
         </small>
       </header>
       <nav aria-label="工作流程">
@@ -645,14 +738,18 @@ export function Workbench(registry: Registry) {
                     ? ready
                       ? ready + ' 选区'
                       : '待裁切'
-                    : '尚未开放'
+                    : training.running
+                      ? '运行中'
+                      : p
+                        ? '配置与记录'
+                        : '待打开'
           return (
             <button
               key={name}
               aria-current={stage === i ? 'step' : undefined}
               aria-label={name + ' ' + state}
               title={name + ' · ' + state + ' · ' + desc}
-              disabled={busy}
+              disabled={busy || !!training.busy}
               onClick={() => go(i)}
             >
               <div className="station">
@@ -739,6 +836,8 @@ export function Workbench(registry: Registry) {
               {progress === '保存中…' ? progress : '保存更改'}
             </button>
           </>
+        ) : stage === 5 && p ? (
+          <div id="training-actions" />
         ) : labeling ? (
           <div id="label-actions" />
         ) : framing ? (
@@ -769,6 +868,29 @@ export function Workbench(registry: Registry) {
           ))}
         </div>
       </footer>
+      {leaveTraining && (
+        <ExitTraining t={training} confirm={finishExit} close={() => askExit(false)} />
+      )}
+      {discardTraining && (
+        <Dialog title="还有训练参数未提交" close={() => askSwitch(false)}>
+          <footer>
+            <button data-first onClick={() => askSwitch(false)}>
+              留在工作台
+            </button>
+            <button
+              onClick={() => {
+                training.reset()
+                askSwitch(false)
+                if (gate.current) gate.current.leave(() => display({ kind: 'switch' }))
+                else if (dirty) guard({ kind: 'switch' })
+                else display({ kind: 'switch' })
+              }}
+            >
+              放弃参数并切换
+            </button>
+          </footer>
+        </Dialog>
+      )}
       {exitPrompt && (
         <Dialog title="还有未保存的内容" close={() => promptExit(false)}>
           <footer>

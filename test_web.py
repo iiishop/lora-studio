@@ -141,7 +141,11 @@ def test_api_without_dist(tmp_path):
 
 
 def test_bridge(monkeypatch):
+    from threading import Event as Signal
+
     import webview
+    from webview.event import Event
+    from webview.util import js_bridge_call
 
     import web_studio
 
@@ -159,21 +163,39 @@ def test_bridge(monkeypatch):
             return ("sample",) if dialog == webview.FileDialog.OPEN else None
 
         def expose(self, choose_directory, choose_file, enable_close_guard, confirm_close):
-            from webview.event import Event
             self.events = type("Events", (), {"closing": Event(self, True)})()
-            from threading import Event as Signal
             dispatched = Signal()
+
             def dispatch(script):
                 calls.append(script)
                 dispatched.set()
+
             self.run_js = dispatch
-            self.destroy = lambda: calls.append("closed")
+
+            replying, release, closed = Signal(), Signal(), Signal()
+
+            def reply(script):
+                calls.append(script)
+                replying.set()
+                release.wait(3)
+
+            self._functions = {"confirm_close": confirm_close}
+            self.evaluate_js = reply
+            self.destroy = closed.set
             enable_close_guard()
             assert self.events.closing.set()
             assert dispatched.wait(2)
             assert "studio-close-request" in calls.pop()
-            confirm_close()
-            assert calls.pop() == "closed"
+            # Exercise pywebview's actual return path with a slow renderer.
+            js_bridge_call(self, "confirm_close", [], "test")
+            try:
+                assert replying.wait(2)
+                assert "confirm_close" in calls.pop()
+                assert not closed.is_set()
+                assert self.events.closing.set()
+            finally:
+                release.set()
+            assert closed.wait(2)
             assert not self.events.closing.set()
             assert choose_directory() is None
             assert choose_file() == "sample"

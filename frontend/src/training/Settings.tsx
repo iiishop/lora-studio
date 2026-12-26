@@ -1,0 +1,415 @@
+import { useState, useLayoutEffect, useRef } from 'react'
+import { RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { Dialog, Directory } from '../common'
+import type { Profile, Project } from '../projects'
+import { mode, type Field, type Params } from './model'
+import type { TrainingState } from './useTraining'
+
+function Control({
+  f,
+  values,
+  edit,
+  error,
+  defaults,
+  disabled,
+}: {
+  f: Field
+  values: Params
+  edit: (patch: Params) => void
+  error?: string
+  defaults: Params
+  disabled: boolean
+}) {
+  const k = f.key,
+    v = values[k],
+    initial = defaults[k]
+  const [picking, pick] = useState(false)
+  const text = String(v ?? '')
+  const change = (value: string | boolean) => edit({ [k]: value })
+  return (
+    <div className={'train-field ' + (f.type === 'directory' ? 'wide' : '')}>
+      {f.type === 'directory' ? (
+        <Directory
+          label={f.label}
+          value={text}
+          set={change}
+          busy={disabled || picking}
+          picking={picking}
+          onPick={pick}
+        />
+      ) : (
+        <label>
+          {f.label}
+          {f.unit ? ' · ' + f.unit : ''}
+          {f.type === 'select' ? (
+            <select
+              disabled={disabled}
+              value={text}
+              aria-invalid={!!error}
+              onChange={(e) => change(e.target.value)}
+            >
+              {f.options?.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+          ) : f.type === 'boolean' ? (
+            <input
+              disabled={disabled}
+              type="checkbox"
+              checked={v === true}
+              onChange={(e) => change(e.target.checked)}
+            />
+          ) : (
+            <input
+              disabled={disabled}
+              autoComplete="off"
+              aria-invalid={!!error}
+              value={text}
+              onChange={(e) => change(e.target.value)}
+            />
+          )}
+        </label>
+      )}
+      <div className="row">
+        {error && <span role="alert">{error}</span>}
+        {f.min != null && (
+          <small>
+            {f.min} – {f.max ?? '∞'}
+          </small>
+        )}
+        {initial != null && (
+          <small>
+            推荐{' '}
+            {typeof initial === 'boolean' ? (initial ? '开启' : '关闭') : String(initial) || '留空'}
+          </small>
+        )}
+        {initial != null && String(initial) !== text && (
+          <button
+            className="quiet"
+            disabled={disabled}
+            onClick={() => edit({ [k]: initial })}
+            aria-label={'恢复' + f.label}
+          >
+            <RotateCcw />
+            恢复
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function Settings({
+  p,
+  t,
+  models,
+  errors,
+  go,
+}: {
+  p: Project
+  t: TrainingState
+  models: Profile[]
+  errors: Record<string, string>
+  go: (n: number) => void
+}) {
+  const s = t.snapshot!,
+    model = models.find((m) => m.id === s.model_id),
+    fields = model?.fields ?? []
+  const [preview, show] = useState<string>()
+  const [recommend, review] = useState(false)
+  const [advanced, open] = useState(false)
+  const candidate = models.find((m) => m.id === preview)
+  const template = model?.status === 'template'
+  const advancedFields = fields.filter((f) => f.advanced)
+  const changed = (f: Field) =>
+    s.recommended[f.key] != null && String(t.values[f.key]) !== String(s.recommended[f.key])
+  const diff = fields.filter(changed)
+  const disabled = t.locked || !!t.resume
+  const summary = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (t.report && summary.current) {
+      summary.current.scrollTop = 0
+      if (window.innerWidth < 960) summary.current.scrollIntoView?.({ block: 'start' })
+    }
+  }, [t.report])
+  function group(list: Field[]) {
+    return [...new Set(list.map((f) => f.group))].map((title) => (
+      <div className="field-group" key={title}>
+        <h3>{title}</h3>
+        {list
+          .filter((f) => f.group === title)
+          .map((f) => (
+            <Control
+              key={f.key}
+              f={f}
+              values={t.values}
+              defaults={s.recommended}
+              error={errors[f.key]}
+              edit={t.edit}
+              disabled={t.locked || (!!t.resume && f.key !== 'steps' && f.type !== 'directory')}
+            />
+          ))}
+      </div>
+    ))
+  }
+  const report = t.report
+  const order = { error: 0, warning: 1, skipped: 2, ok: 3 }
+  const skipped = report?.checks.filter((c) => c.level === 'skipped') ?? []
+  const passed = report?.checks.filter((c) => c.level === 'ok' && c.key !== 'output') ?? []
+  const labels = { error: '无法启动', warning: '请核对', skipped: '演练未检查', ok: '已通过' }
+  return (
+    <div className="train-columns">
+      <div className="train-stack">
+        <div className="train-card">
+          <div className="row">
+            <h2>{model?.name ?? s.model_id}</h2>
+            <button
+              className="quiet"
+              disabled={disabled || t.running}
+              onClick={() => show(model?.id ?? '')}
+            >
+              {template ? '选择可执行模型' : '更换基模型'}
+            </button>
+            {s.dry_run_available && !template && (
+              <label className="row">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={t.dry}
+                  onChange={(e) => t.mode(e.target.checked)}
+                />
+                演练 dry_run
+              </label>
+            )}
+          </div>
+          {template ? (
+            <p className="warn">仅模板 · 尚无训练适配器</p>
+          ) : (
+            <p className={t.dry ? 'warn' : ''}>{mode(t.dry)}</p>
+          )}
+          {t.resume && (
+            <div className="row">
+              <b>
+                续自 {t.resume.run_id} · 第 {t.resume.step} 步
+              </b>
+              <button disabled={t.locked} onClick={t.reset}>
+                取消续训
+              </button>
+              <p>沿用原参数，请核对累计目标步数及输出位置。数据兼容性将在预检时核对。</p>
+            </div>
+          )}
+        </div>
+        {fields.length ? (
+          <>
+            <div className="train-card">
+              <div className="row">
+                <h2>推荐基础参数</h2>
+                <button className="quiet" disabled={disabled} onClick={() => review(true)}>
+                  按当前样本重新推荐
+                </button>
+              </div>
+              <details>
+                <summary>查看受影响样本 · 全局触发词 {p.trigger}</summary>
+                {p.items
+                  .filter((x) => !x.excluded)
+                  .map((x) => (
+                    <p key={x.id}>
+                      {x.filename} · {x.prefix}
+                    </p>
+                  ))}
+                <button onClick={() => go(4)}>核对训练全文</button>
+              </details>
+              {group(fields.filter((f) => !f.advanced))}
+            </div>
+            {!!advancedFields.length && (
+              <details
+                className="train-card"
+                open={advanced}
+                onToggle={(e) => open(e.currentTarget.open)}
+              >
+                <summary>
+                  高级参数 · 已改 {advancedFields.filter(changed).length} 项 ·{' '}
+                  {advancedFields.filter((f) => errors[f.key]).length} 处错误
+                </summary>
+                {group(advancedFields)}
+              </details>
+            )}
+          </>
+        ) : (
+          <div className="train-card">
+            {template ? (
+              '尚未提供参数'
+            ) : (
+              <>
+                暂无法加载参数<button onClick={() => location.reload()}>重试</button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="train-stack checks">
+        <div className="train-card">
+          <div className="row">
+            <SlidersHorizontal />
+            <h2>训练概览</h2>
+          </div>
+          <p>
+            {model?.name} ·{' '}
+            {template ? '仅模板' : model?.status === 'executable' ? '已内置最佳实践' : '未知能力'}
+          </p>
+          <div className="metrics">
+            <span>
+              参与源图 <b>{s.sources}</b>
+            </span>
+            <span>
+              有效裁切 <b>{s.included}</b>
+            </span>
+          </div>
+          <p>
+            排除 {s.excluded} 项 · {p.trigger}
+          </p>
+          <small>项目参数快照 · 推荐值按当前类型和 {s.included} 个可用样本提供</small>
+        </div>
+        <div className="train-card" ref={summary}>
+          <h2>训练预检</h2>
+          {!report ? (
+            <p>{template ? '请先选择可执行模型' : '运行预检以核对标注、资源和输出目录。'}</p>
+          ) : (
+            <>
+              <p>
+                {mode(t.dry)} · 纳入 {report.included} · 排除 {report.excluded}
+              </p>
+              <p>
+                {report.sample_count
+                  ? '预计生成 ' + report.sample_count + ' 张样张'
+                  : '本次不生成样张'}
+              </p>
+
+              {report.checks
+                .filter((c) => c.level === 'warning' || c.level === 'error')
+                .sort((a, b) => order[a.level] - order[b.level])
+                .map((c, i) => {
+                  const n = /conflict|term/.test(c.key)
+                    ? 3
+                    : /caption|label/.test(c.key)
+                      ? 4
+                      : /crop|items/.test(c.key)
+                        ? 2
+                        : /source|empty|sample|data/.test(c.key)
+                          ? 1
+                          : undefined
+                  return (
+                    <div className="check-row" key={c.key + i}>
+                      <b
+                        role={c.level === 'error' ? 'alert' : undefined}
+                        className={c.level === 'warning' ? 'warn' : ''}
+                      >
+                        {labels[c.level]}
+                      </b>{' '}
+                      {c.message}
+                      {n != null && c.level === 'error' && (
+                        <button className="quiet" onClick={() => go(n)}>
+                          去修正
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              {report.checks.some((c) => c.level === 'warning') &&
+                !report.checks.some((c) => c.level === 'error') && (
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={t.ack}
+                      onChange={(e) => t.agree(e.target.checked)}
+                    />
+                    已了解风险，继续
+                  </label>
+                )}
+              {!!skipped.length && (
+                <div className="check-row">
+                  <b>演练未检查</b>
+                  <p>{skipped.map((c) => c.message.replace(/^演练未检查/, '')).join('、')}</p>
+                </div>
+              )}
+              {report.output_dir && (
+                <div className="check-row">
+                  <b>输出位置</b>
+                  <div>
+                    <code>{report.output_dir}</code>
+                  </div>
+                </div>
+              )}
+              {!!passed.length && (
+                <details>
+                  <summary className="ok">已通过 {passed.length} 项</summary>
+                  {passed.map((c, i) => (
+                    <p key={c.key + i}>{c.message}</p>
+                  ))}
+                </details>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {preview != null && (
+        <Dialog title="更换基模型" close={() => show(undefined)} busy={!!t.busy}>
+          <div className="body">
+            <select aria-label="新基模型" value={preview} onChange={(e) => show(e.target.value)}>
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.status === 'template' ? ' · 仅模板' : ''}
+                </option>
+              ))}
+            </select>
+            <p>{candidate?.fields?.map((f) => f.label).join('、') || '尚未提供参数'}</p>
+            <p>将替换当前模型的参数快照和未提交修改，保留素材、审阅及历史。</p>
+          </div>
+          <footer>
+            <button data-first disabled={!!t.busy} onClick={() => show(undefined)}>
+              取消
+            </button>
+            <button
+              className="primary"
+              disabled={t.locked || preview === model?.id || t.running}
+              onClick={() => {
+                show(undefined)
+                void t.model(preview)
+              }}
+            >
+              确认更换
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {recommend && (
+        <Dialog title="按当前样本重新推荐" close={() => review(false)}>
+          <div className="body">
+            {diff.length
+              ? diff.map((f) => (
+                  <p key={f.key}>
+                    {f.label}　{String(t.values[f.key])} → {String(s.recommended[f.key])}
+                  </p>
+                ))
+              : '当前参数与推荐值一致'}
+          </div>
+          <footer>
+            <button data-first onClick={() => review(false)}>
+              取消
+            </button>
+            <button
+              disabled={disabled || !diff.length}
+              onClick={() => {
+                t.edit(Object.fromEntries(diff.map((f) => [f.key, s.recommended[f.key]])))
+                review(false)
+              }}
+            >
+              应用推荐值
+            </button>
+          </footer>
+        </Dialog>
+      )}
+    </div>
+  )
+}

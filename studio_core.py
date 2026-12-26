@@ -180,7 +180,7 @@ def _term_list(value, title):
     return value
 
 
-def validate(c):
+def validate(c, *, dry_run=False):
     import copy
     workflow = c.get("workflow", {})
     if not isinstance(workflow, dict):
@@ -252,7 +252,7 @@ def validate(c):
     if (
         c["optim"] not in ("AdamW", "AdamW8bit")
         or c["scheduler"] not in ("constant", "cosine", "linear")
-        or c["base"] not in BASES
+        or (not dry_run and c["base"] not in BASES)
         or c["kind"] not in KINDS
     ):
         raise ValueError("预设或底模不受支持")
@@ -526,11 +526,11 @@ def state_info(path):
     return info
 
 
-def prepare(run, items, c, stop=None):
-    c = validate(c)
-    model = BASES[c["base"]]
+def prepare(run, items, c, stop=None, *, renderer=None, dry_run=False):
+    c = validate(c, dry_run=dry_run)
+    model = None if dry_run else BASES[c["base"]]
     for p in [model, TE, VAE, TOK / "tokenizer.json", PY, SD / "moss_image_train_network.py"]:
-        if not p.is_file():
+        if not dry_run and not p.is_file():
             raise FileNotFoundError(p)
     if not items:
         raise ValueError("请先导入图片")
@@ -554,6 +554,8 @@ def prepare(run, items, c, stop=None):
                 raise ValueError("底模、Rank 或 Alpha 与所选训练状态不符，请重新选择状态")
         c["resume_base"] = state["step"]
     import flow_exam
+    if dry_run:
+        c["dry_run"] = True
     if flow_exam.active(c):
         c["exam_rows"] = flow_exam.questions(items, c)
     run.mkdir(parents=True, exist_ok=False)
@@ -564,7 +566,7 @@ def prepare(run, items, c, stop=None):
     for j, it in enumerate(items):
         if stop and stop.is_set():
             raise InterruptedError("已取消导出")
-        im = render(item_photo(it), it, c["res"])
+        im = renderer(it) if renderer else render(item_photo(it), it, c["res"])
         w, h = im.size
         repeat = counts.get(outfit(it, c), 1)
         suffix = "" if repeat == 1 else f"_r{repeat}"
@@ -592,6 +594,10 @@ def prepare(run, items, c, stop=None):
         for size, subsets in groups.items()
     ]
     (run / "dataset.toml").write_text(toml.dumps(dict(datasets=ds)), encoding="utf8")
+    if dry_run:
+        import flow_snapshot
+        flow_snapshot.record(run, items, c, ["dry_run", f"--dataset_config={run / 'dataset.toml'}"])
+        return []
     kw = dict(
         pretrained_model_name_or_path=model,
         text_encoder=TE,

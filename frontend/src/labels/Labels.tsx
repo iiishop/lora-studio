@@ -114,6 +114,8 @@ function Workspace({
     [error, fail] = useState(''),
     [stale, block] = useState(false),
     [ime, compose] = useState(false)
+  const [exit, requestExit] = useState<() => void>()
+  const [stopping, stopForExit] = useState(false)
   const [leave, ask] = useState<() => void>()
   const liveDrafts = useRef(drafts)
   useLayoutEffect(() => {
@@ -159,6 +161,7 @@ function Workspace({
   useLayoutEffect(() => {
     status(busy || (stale ? '待核对' : dirty ? '未保存' : running ? '任务进行中' : ''))
     gate.current = {
+      closeActive: running ? (fn) => requestExit(() => fn) : undefined,
       pending: () => dirty || !!busy || running || modal,
       flush: () => {
         if (dirty && !locked && !latest) save()
@@ -362,6 +365,19 @@ function Workspace({
       confirm(undefined)
     })
   }
+  useEffect(() => {
+    if (!exit || !stopping || busy) return
+    if (stale) {
+      stopForExit(false)
+      requestExit(undefined)
+      return
+    }
+    if (!running) {
+      stopForExit(false)
+      requestExit(undefined)
+      exit()
+    }
+  }, [exit, stopping, busy, stale, running])
   function cancel() {
     void run('正在停止派发', async () =>
       receiveJob(await request<State>(path + '/cancel', { job_id: job?.id })),
@@ -513,6 +529,12 @@ function Workspace({
                 保存准备设置
               </button>
             )}
+            {review && !running && row && (
+              <button className="primary" onClick={() => go(5)}>
+                去训练
+                <ArrowRight />
+              </button>
+            )}
             {!running && row && (
               <button onClick={() => go(review ? 3 : 4)}>
                 {review ? '返回词库' : '去正式打标'}
@@ -553,6 +575,32 @@ function Workspace({
           start={start}
           busy={!!busy}
         />
+      )}
+      {exit && job && (
+        <Dialog title="打标任务尚未结束" busy={stopping} close={() => requestExit(undefined)}>
+          <div className="body">
+            <p>
+              还在处理{' '}
+              {job.entries.filter((e) => e.status === 'running' || e.status === 'queued').length}{' '}
+              项。已发送的请求无法收回，可能完成并计费。
+            </p>
+            {dirty && <p>退出将放弃未保存的修改。</p>}
+          </div>
+          <footer>
+            <button data-first disabled={stopping} onClick={() => requestExit(undefined)}>
+              留在工作台
+            </button>
+            <button
+              disabled={stopping || !!busy || stale}
+              onClick={() => {
+                stopForExit(true)
+                if (job.status === 'running') cancel()
+              }}
+            >
+              {stopping ? '正在停止…' : dirty ? '放弃修改并停止派发后退出' : '停止派发后退出'}
+            </button>
+          </footer>
+        </Dialog>
       )}
       {leave && (
         <Dialog title="还有未保存的修改" close={() => ask(undefined)}>

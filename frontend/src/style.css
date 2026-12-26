@@ -290,7 +290,7 @@ nav {
   background: var(--work);
   border-right: 1px solid var(--line);
   overflow: auto;
-  z-index: 2;
+  z-index: 4;
 }
 nav .row {
   padding: 0 5px 14px;
@@ -347,6 +347,8 @@ nav button[aria-current]:before {
   border-radius: 2px;
 }
 main {
+  /* Narrow navigation leaves the grid when expanded. Keep the workspace in place. */
+  grid-area: 2 / 2 / 3 / 3;
   padding: var(--pad);
   overflow: auto;
   background: var(--bg);

@@ -3,9 +3,9 @@
 import argparse
 import socket
 import sqlite3
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Thread, current_thread
 from time import monotonic
 
 import uvicorn
@@ -18,6 +18,8 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from web_projects import project_routes
+from web_runs import Runs
+from web_training import fields
 from workbench import (
     ModelRegistry,
     TaskTypeProfile,
@@ -41,18 +43,30 @@ class ModelEntry(Entry):
     resolutions: tuple[int, ...]
     caption_modes: tuple[str, ...]
     defaults: dict
+    fields: list[dict]
 
 
 def create_app(
     *,
     dist: Path = DIST,
+    allow_dry_run: bool = False,
     projects: Path = ROOT / "projects",
     models: ModelRegistry | None = None,
     tasks: TaskTypeRegistry | None = None,
 ):
     models = models if models is not None else builtin_models()
     tasks = tasks if tasks is not None else builtin_tasks()
-    app = FastAPI(docs_url=None, redoc_url=None)
+    training = Runs(allow_dry_run)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            training.shutdown()
+
+    app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.state.training = training
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "localhost"])
 
     @app.get("/api/health")
@@ -65,6 +79,7 @@ def create_app(
             "items": [
                 ModelEntry(
                     id=m.id,
+                    fields=fields(m),
                     name=m.name,
                     status=m.status,
                     resolutions=m.resolutions,
@@ -95,7 +110,7 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, exc):
-        if "/labels" not in request.url.path:
+        if "/labels" not in request.url.path and "/training" not in request.url.path:
             return await request_validation_exception_handler(request, exc)
         # Never echo malformed credential forms.
         return JSONResponse({"detail": "invalid_input"}, status_code=422)
@@ -112,7 +127,7 @@ def create_app(
         TypeError,
     ):
         app.add_exception_handler(error, storage_error)
-    app.include_router(project_routes(projects, models, tasks))
+    app.include_router(project_routes(projects, models, tasks, training))
 
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=dist, html=True))
@@ -144,13 +159,15 @@ def serve(app: FastAPI, port: int = 0):
                 thread.join(0.02)
             yield url
         finally:
+            if hasattr(app.state, "training"):
+                app.state.training.shutdown()
             server.should_exit = True
             thread.join(5)
             if thread.is_alive():
                 raise RuntimeError("Local service failed to stop")
 
 
-def desktop(url: str):
+def desktop(url: str, training=None):
     import webview
 
     window = webview.create_window("LoRA Studio", url, width=1200, height=800)
@@ -168,9 +185,12 @@ def desktop(url: str):
         return choose(webview.FileDialog.OPEN)
 
     guarded = Event()
+    confirming = Event()
 
     def closing():
         if guarded.is_set():
+            if confirming.is_set():
+                return False
             # Edge waits for the UI loop to complete JS. Release FormClosing first.
             Thread(
                 target=window.run_js,
@@ -190,14 +210,51 @@ def desktop(url: str):
     def confirm_close():
         if window.get_current_url() != url + "/" or not guarded.is_set():
             raise PermissionError("Local workbench only")
-        guarded.clear()
-        try:
-            window.destroy()
-        except Exception:
+        if training:
+            with training.guard:
+                if training.busy():
+                    raise RuntimeError("Training active")
+                training.closing = True
+        # PyWebView calls exposed functions on a per-call thread. It still
+        # needs the page after this function returns to resolve the JS promise.
+        bridge = current_thread()
+        confirming.set()
+
+        def rollback():
+            if training:
+                with training.guard:
+                    training.closing = False
             guarded.set()
+            confirming.clear()
+
+        def destroy_after_reply():
+            bridge.join()
+            guarded.clear()
+            try:
+                window.destroy()
+            except Exception:
+                rollback()
+                raise
+
+        try:
+            Thread(target=destroy_after_reply, name="studio-close").start()
+        except Exception:
+            rollback()
             raise
 
     window.expose(choose_directory, choose_file, enable_close_guard, confirm_close)
+    if training:
+
+        def set_title(name, dirty):
+            if window.get_current_url() != url + "/":
+                raise PermissionError("Local workbench only")
+            window.set_title(
+                "LoRA Studio"
+                + (" · " + str(name)[:100] if name else "")
+                + (" *" if dirty else "")
+            )
+
+        window.expose(set_title)
     webview.start()
 
 
@@ -206,6 +263,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--port", type=int, default=0, help="0 selects a free loopback port"
     )
+    parser.add_argument("--allow-dry-run", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--dev", action="store_true", help="API for Vite, no build or GUI required"
@@ -223,7 +281,8 @@ def main(argv=None):
     args = parse_args(argv)
     if not args.dev and not (DIST / "index.html").is_file():
         raise SystemExit("Build frontend first: cd frontend && npm ci && npm run build")
-    with serve(create_app(), args.port) as url:
+    app = create_app(allow_dry_run=args.allow_dry_run)
+    with serve(app, args.port) as url:
         print(url, flush=True)
         if args.dev or args.browser:
             try:
@@ -231,7 +290,7 @@ def main(argv=None):
             except KeyboardInterrupt:
                 pass
         else:
-            desktop(url)
+            desktop(url, app.state.training)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,12 @@ import { Canvas, type DraftRect, type Memory } from './Canvas'
 import { Coordinates, Inspector, group } from './Inspector'
 import { normalize, pixels, type Rect } from './geometry'
 import { Session, sourcePath, type Frame, type Selection, type Receipt } from './session'
-export type Gate = { leave: (fn: () => void) => void; pending: () => boolean; flush: () => void }
+export type Gate = {
+  closeActive?: (fn: () => void) => void
+  leave: (fn: () => void) => void
+  pending: () => boolean
+  flush: () => void
+}
 type Props = {
   p: Project
   view: View

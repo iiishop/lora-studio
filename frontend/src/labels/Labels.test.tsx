@@ -365,3 +365,28 @@ it.each(['cancelled', 'failed', 'success'] as const)(
     expect(!!toast.querySelector('.lucide-circle-check')).toBe(outcome === 'success')
   },
 )
+
+it('keeps the desktop open until the label job has stopped and respects close cancellation', async () => {
+  const state = data()
+  state.job = {
+    id: 'job',
+    status: 'running',
+    entries: [{ ...state.rows[0], slot: '中', overwrite: false, status: 'running', error: '' }],
+  }
+  const confirm_close = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('pywebview', { api: { confirm_close } })
+  const { cancelled } = await setup(true, state)
+  act(() => {
+    window.dispatchEvent(new Event('studio-close-request'))
+  })
+  fireEvent.click(screen.getByText('留在工作台'))
+  act(() => {
+    window.dispatchEvent(new Event('studio-close-request'))
+  })
+  fireEvent.click(screen.getByText('停止派发后退出'))
+  expect(confirm_close).not.toHaveBeenCalled()
+  state.job.status = 'cancelled'
+  state.job.entries[0].status = 'cancelled'
+  await cancelled()
+  expect(confirm_close).toHaveBeenCalledTimes(1)
+})
