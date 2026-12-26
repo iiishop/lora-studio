@@ -1,3 +1,4 @@
+import { Advisor } from './health/Hardware'
 import { useRef, useState, useLayoutEffect } from 'react'
 import { useIndicator } from './Motion'
 import { Check, ArrowRight } from 'lucide-react'
@@ -169,7 +170,10 @@ export function Wizard({
                   </label>
                 ))}
               </div>
-              <h3>基模型</h3>
+              <div className="row model-heading">
+                <h3>基模型</h3>
+                {model && <Advisor model={model} compact />}
+              </div>
               <div className="models">
                 {models.map((m) => (
                   <label key={m.id}>

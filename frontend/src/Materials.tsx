@@ -22,6 +22,8 @@ import {
   type Change,
 } from './projects'
 export type View = {
+  conflictKey?: string
+  reviewVersion?: string
   cropFilter?: string
   cameras?: Map<string, import('./framing/Canvas').Memory>
   selected?: string

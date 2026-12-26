@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -33,10 +33,12 @@ it('withholds partial results on HTTP failure and reloads all endpoints on retry
   expect(await screen.findByText('合成模型')).toBeTruthy()
   expect(screen.getByText('示例类型')).toBeTruthy()
   expect(await screen.findByText(/还没有项目/)).toBeTruthy()
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(8))
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     ...Object.keys(responses),
     ...Object.keys(responses),
     '/api/projects',
+    '/api/hardware/profile',
   ])
 })
 

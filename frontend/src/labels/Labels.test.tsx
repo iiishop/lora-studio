@@ -390,3 +390,57 @@ it('keeps the desktop open until the label job has stopped and respects close ca
   await cancelled()
   expect(confirm_close).toHaveBeenCalledTimes(1)
 })
+
+it('opens the exact crop and conflict from diagnostics even with matching filenames', async () => {
+  const state = data()
+  state.conflicts = [
+    {
+      key: 'blue',
+      owners: [
+        { group: 'a', term: 'blue' },
+        { group: 'b', term: 'Blue' },
+      ],
+    },
+  ]
+  state.settings.mode = '混合'
+  state.rows[1].texts = { 中: 'existing', 长: 'existing' }
+  await setup(true, state)
+  const fetch = window.fetch
+  vi.stubGlobal('fetch', (path: string, init: RequestInit) =>
+    path.endsWith('/diagnostics')
+      ? Response.json({
+          version: '1',
+          summary: { errors: 2, warnings: 0, passed: 1 },
+          groups: [],
+          tags: [],
+          issues: [
+            {
+              code: 'missing',
+              level: 'error',
+              message: '漏标',
+              targets: [{ ...state.rows[1], source_id: 's' }],
+            },
+            { code: 'conflict', level: 'error', message: '冲突', key: 'blue', targets: [] },
+          ],
+        })
+      : fetch(path, init),
+  )
+  const open = () => fireEvent.click(screen.getByRole('button', { name: '数据集体检' }))
+  open()
+  fireEvent.click(await screen.findByText(/审阅 · same.png/))
+  expect((await screen.findByRole('button', { name: /框 2/ })).getAttribute('aria-pressed')).toBe(
+    'true',
+  )
+  expect(screen.getByLabelText('短档正文')).toBeTruthy()
+  open()
+  fireEvent.click(await screen.findByText(/调解「blue」/))
+  const target = await screen.findByText('归一结果 · blue')
+  expect(document.activeElement).toBe(target)
+  expect(target.closest('details')?.open).toBe(true)
+  open()
+  const link = await screen.findByText(/审阅 · same.png/)
+  state.rows[1].crop_version = 'replaced'
+  fireEvent.click(link)
+  expect(await screen.findByText(/体检目标已变化/)).toBeTruthy()
+  expect(screen.queryByLabelText('短档正文')).toBeNull()
+})

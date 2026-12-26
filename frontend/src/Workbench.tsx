@@ -1,3 +1,5 @@
+import { Diagnostics } from './health/Diagnostics'
+import { HardwareButton } from './health/Hardware'
 import { Training, ExitTraining } from './training/Training'
 import { useTraining } from './training/useTraining'
 import { mode } from './training/model'
@@ -8,6 +10,7 @@ import { Toast, useNotices } from './Toast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
+  Activity,
   PanelsTopLeft,
   Images,
   Crop,
@@ -308,7 +311,7 @@ export function Workbench(registry: Registry) {
   function go(n: number) {
     interacted.current = true
     if (training.busy) return
-    if (n >= 2 && n <= 5 && dirty) {
+    if (n >= 2 && n <= 6 && dirty) {
       guard({ kind: 'frame', value: String(n) })
       return
     }
@@ -326,6 +329,13 @@ export function Workbench(registry: Registry) {
     if (n === 2 || n === 5) {
       clear()
       alert('')
+    }
+    if (stage !== 6 && p) {
+      const view = views.current.get(p.id)
+      if (view) {
+        view.conflictKey = undefined
+        view.reviewVersion = undefined
+      }
     }
     cropState('')
     if (n > 2 && stage <= 2) last.current = stage
@@ -592,6 +602,49 @@ export function Workbench(registry: Registry) {
             </div>
           </section>
         )
+      ) : stage === 6 && p ? (
+        <Diagnostics
+          p={p}
+          busy={locked}
+          accept={project}
+          locate={(n, item, key, reviewVersion) => {
+            if (locked) return
+            const view = views.current.get(p.id)!
+            Object.assign(view, {
+              selected: item?.id,
+              anchor: undefined,
+              filter: '全部',
+              cropFilter: '',
+              conflictKey: key,
+              reviewVersion,
+            })
+            if (item) view.cameras?.delete(item.source_id)
+            go(n)
+          }}
+          exclude={(ids) =>
+            void run('read', async () => {
+              try {
+                const next = await request<Project>(
+                  endpoint(p.id),
+                  { version: p.version, items: ids.map((id) => ({ id, excluded: true })) },
+                  'PATCH',
+                )
+                project(next)
+                tell('已排除 ' + ids.length + ' 项，磁盘原图不变')
+              } catch (e) {
+                if (e instanceof Problem && e.message === 'invalid_origin') throw e
+                project(await request<Project>(endpoint(p.id)))
+                tell(
+                  e instanceof Problem && e.message === 'stale_version'
+                    ? '项目已更新，请重新核对并勾选'
+                    : '排除结果未确认，请核对最新素材后重选',
+                  'exclude',
+                  true,
+                )
+              }
+            })
+          }
+        />
       ) : stage === 5 && p ? (
         <Training {...{ p, models, go }} t={training} />
       ) : labeling && p ? (
@@ -696,6 +749,7 @@ export function Workbench(registry: Registry) {
         {training.running && training.run && (
           <button
             className="quiet"
+            disabled={busy}
             onClick={() => {
               go(5)
               training.select(1)
@@ -704,6 +758,7 @@ export function Workbench(registry: Registry) {
             {mode(training.run.dry_run)} · {training.run.step} 步
           </button>
         )}
+        <HardwareButton p={p} model={model} t={training} />
         <small className={unsaved || conflict || cropStatus ? 'warn' : 'ok'}>
           {cropStatus ||
             progress ||
@@ -764,6 +819,24 @@ export function Workbench(registry: Registry) {
             </button>
           )
         })}
+        {p && (
+          <button
+            className="health-link"
+            title="数据集体检"
+            aria-label="数据集体检"
+            aria-current={stage === 6 ? 'page' : undefined}
+            disabled={locked}
+            onClick={() => go(6)}
+          >
+            <div className="station">
+              <Activity />
+            </div>
+            <span>
+              <b>数据集体检</b>
+              <small>画质、重复与标注</small>
+            </span>
+          </button>
+        )}
       </nav>
       <main
         className={framing ? 'framing-main' : labeling ? 'labels-main' : undefined}

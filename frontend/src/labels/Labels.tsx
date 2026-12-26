@@ -11,6 +11,7 @@ import {
   jobNotice,
   catalog,
   complete,
+  required,
   destination,
   reason,
   type State,
@@ -54,6 +55,15 @@ export function Labels(props: Props) {
     request<State>(path)
       .then((s) => {
         if (valid) {
+          const { selected, reviewVersion, conflictKey } = props.view
+          if (
+            (reviewVersion &&
+              !s.rows.some((r) => r.item_id === selected && r.crop_version === reviewVersion)) ||
+            (conflictKey && !s.conflicts.some((c) => c.key === conflictKey))
+          ) {
+            fail('体检目标已变化，请返回体检重新核对。')
+            return
+          }
           set(s)
           accept(s.project)
         }
@@ -72,6 +82,9 @@ export function Labels(props: Props) {
           <>
             <p role="alert">{error}</p>
             <button onClick={() => retry((x) => x + 1)}>重新读取</button>
+            {(props.view.reviewVersion || props.view.conflictKey) && (
+              <button onClick={() => props.go(6)}>返回体检</button>
+            )}
           </>
         ) : (
           '正在核对裁切和任务…'
@@ -102,7 +115,11 @@ function Workspace({
   )
   const [area, focus] = useState(selected?.group)
   const [slot, pick] = useState<Slot>(
-    initial.settings.mode === '混合' ? '中' : initial.settings.mode,
+    () =>
+      (view.reviewVersion &&
+        selected &&
+        required(initial.settings).find((s) => !selected.texts[s]?.trim() || selected.errors[s])) ||
+      (initial.settings.mode === '混合' ? '中' : initial.settings.mode),
   )
   const [settingsDraft, update] = useState<Settings>()
   const [drafts, write] = useState<Record<string, Edit>>({})
@@ -490,6 +507,7 @@ function Workspace({
             />
           ) : (
             <Library
+              conflictKey={view.conflictKey}
               {...{ state, settings, row, group, word, names, update, choose, slot, pick }}
               locked={disabled}
               preview={mismatch ? undefined : preview.data}

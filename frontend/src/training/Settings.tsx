@@ -1,3 +1,4 @@
+import { Advisor } from '../health/Hardware'
 import { useState, useLayoutEffect, useRef } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { Dialog, Directory } from '../common'
@@ -187,6 +188,7 @@ export function Settings({
           ) : (
             <p className={t.dry ? 'warn' : ''}>{mode(t.dry)}</p>
           )}
+          {model && <Advisor {...{ p, t, model }} />}
           {t.resume && (
             <div className="row">
               <b>

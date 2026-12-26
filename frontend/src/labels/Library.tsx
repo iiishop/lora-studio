@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useLayoutEffect, useRef } from 'react'
 import { BookOpenText, ScanSearch, TriangleAlert } from 'lucide-react'
 import { Dialog } from '../common'
 import { Terms, Transcript } from './Controls'
@@ -14,6 +14,7 @@ import {
 } from './model'
 
 type Props = {
+  conflictKey?: string
   state: State
   settings: Settings
   row: Row
@@ -47,6 +48,7 @@ export function resolve(
 }
 
 export function Library({
+  conflictKey,
   state,
   settings,
   row,
@@ -61,6 +63,13 @@ export function Library({
   locked,
   preview,
 }: Props) {
+  const target = useRef<HTMLDetailsElement>(null)
+  useLayoutEffect(() => {
+    if (target.current) {
+      target.current.querySelector('summary')?.focus()
+      target.current.scrollIntoView?.({ block: 'center' })
+    }
+  }, [conflictKey])
   const [open, show] = useState(false)
   const [undo, remember] = useState<{ before: Settings; after: Settings }>()
   const groups = settings.groups,
@@ -231,7 +240,11 @@ export function Library({
                 处理 {conflicts.length} 个冲突 · 受影响组暂停正式打标
               </div>
               {conflicts.map((c) => (
-                <details key={c.key} open={c.owners.some((o) => o.group === group)}>
+                <details
+                  ref={c.key === conflictKey ? target : undefined}
+                  key={c.key}
+                  open={c.key === conflictKey || c.owners.some((o) => o.group === group)}
+                >
                   <summary>归一结果 · {c.key}</summary>
                   {c.owners.map((o) => (
                     <div key={o.group} className="row">
