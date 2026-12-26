@@ -1,19 +1,21 @@
-"""Local read-only HTTP workbench and optional desktop host."""
+"""Local HTTP workbench and optional desktop host."""
 
 import argparse
-import json
 import socket
+import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from web_projects import project_routes
 from workbench import (
     ModelRegistry,
     TaskTypeProfile,
@@ -37,23 +39,6 @@ class ModelEntry(Entry):
     resolutions: tuple[int, ...]
     caption_modes: tuple[str, ...]
     defaults: dict
-
-
-def list_projects(root: Path) -> list[Entry]:
-    """Read only first-level project files, never return their settings or source paths."""
-    entries = []
-    try:
-        folders = sorted(root.iterdir())
-    except FileNotFoundError:
-        return []
-    for folder in folders:
-        path = folder / "project.json"
-        if folder.is_symlink() or path.is_symlink() or not path.is_file():
-            continue
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-        name = data.get("config", {}).get("name")
-        entries.append(Entry(id=folder.name, name=name or folder.name))
-    return entries
 
 
 def create_app(
@@ -92,12 +77,33 @@ def create_app(
     def task_list() -> dict[str, list[TaskTypeProfile]]:
         return {"items": list(tasks)}
 
-    @app.get("/api/projects")
-    def project_list() -> dict[str, list[Entry]]:
-        try:
-            return {"items": list_projects(projects)}
-        except (OSError, ValueError, AttributeError):
-            raise HTTPException(503, "Project index unavailable") from None
+    @app.middleware("http")
+    async def check_origin(request: Request, call_next):
+        if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+            if request.headers.getlist("origin") != [
+                "http://" + request.headers.get("host", "")
+            ]:
+                return JSONResponse({"detail": "invalid_origin"}, status_code=403)
+            if (
+                request.headers.get("content-type", "").split(";")[0]
+                != "application/json"
+            ):
+                return JSONResponse({"detail": "json_required"}, status_code=415)
+        return await call_next(request)
+
+    async def storage_error(request, exc):
+        return JSONResponse({"detail": "project_unavailable"}, status_code=503)
+
+    for error in (
+        OSError,
+        ValueError,
+        AttributeError,
+        sqlite3.Error,
+        KeyError,
+        TypeError,
+    ):
+        app.add_exception_handler(error, storage_error)
+    app.include_router(project_routes(projects, models, tasks))
 
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=dist, html=True))
@@ -112,7 +118,11 @@ def serve(app: FastAPI, port: int = 0):
         url = f"http://{HOST}:{sock.getsockname()[1]}"
         server = uvicorn.Server(
             uvicorn.Config(
-                app, host=HOST, proxy_headers=False, access_log=False, log_level="warning"
+                app,
+                host=HOST,
+                proxy_headers=False,
+                access_log=False,
+                log_level="warning",
             )
         )
         thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -154,9 +164,13 @@ def desktop(url: str):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=0, help="0 selects a free loopback port")
+    parser.add_argument(
+        "--port", type=int, default=0, help="0 selects a free loopback port"
+    )
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dev", action="store_true", help="API for Vite, no build or GUI required")
+    mode.add_argument(
+        "--dev", action="store_true", help="API for Vite, no build or GUI required"
+    )
     mode.add_argument(
         "--browser", action="store_true", help="Serve frontend/dist without a desktop"
     )
